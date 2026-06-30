@@ -10,7 +10,8 @@ import type { ToolInput } from './hats/types.js';
 const sessionManager = new SessionManager();
 
 // Cleanup expired sessions every 10 minutes
-setInterval(() => sessionManager.cleanup(), 600000);
+const cleanupTimer = setInterval(() => sessionManager.cleanup(), 600000) as unknown as { unref?: () => void };
+cleanupTimer.unref?.();
 
 const server = new McpServer({
   name: 'out-the-box-thinking',

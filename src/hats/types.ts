@@ -39,8 +39,8 @@ export interface SessionSummary {
   problemStatement: string;
   problemCategory: ProblemCategory;
   hatOrder: Hat[];
-  thoughts: Record<string, string[]>;
-  provocationsUsed: Record<string, string[]>;
+  thoughts: Record<Hat, string[]>;
+  provocationsUsed: Record<Hat, string[]>;
   tensions: TensionPair[];
   synthesis: string;
 }
