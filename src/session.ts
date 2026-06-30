@@ -23,6 +23,8 @@ export class SessionManager {
       similarities: new Map(),
       tensions: [],
       synthesis: null,
+      failureAnalysis: null,
+      claims: [],
       status: 'in_progress',
       createdAt: new Date(),
     };
@@ -31,13 +33,17 @@ export class SessionManager {
   }
 
   get(sessionId: string): Session | null {
+    return this.getWithStatus(sessionId).session;
+  }
+
+  getWithStatus(sessionId: string): { session: Session | null; expired: boolean } {
     const session = this.sessions.get(sessionId);
-    if (!session) return null;
+    if (!session) return { session: null, expired: false };
     if (Date.now() - session.createdAt.getTime() >= this.ttlMs) {
       this.sessions.delete(sessionId);
-      return null;
+      return { session: null, expired: true };
     }
-    return session;
+    return { session, expired: false };
   }
 
   cleanup(): void {

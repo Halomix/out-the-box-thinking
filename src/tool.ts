@@ -1,23 +1,34 @@
 import type {
   Hat, ToolInput, ToolResponse, SuccessResponse, ErrorResponse,
-  HatStatus, SessionSummary, Session,
+  HatStatus, SessionSummary, Session, VisualState,
 } from './hats/types.js';
 import { ALL_HATS, isValidHat, isValidAction } from './hats/types.js';
 import { getHatDefinition } from './hats/definitions.js';
 import { categorizeProblem, getHatOrder } from './hats/ordering.js';
-import { tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './engine/contrast.js';
+import { filteredTokens, tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './engine/contrast.js';
 import { selectProvocation, EXHAUSTION_MESSAGE } from './engine/provocation.js';
 import { computeTensions, getSynthesisChallenge } from './engine/tension.js';
 import { SessionManager } from './session.js';
 
 const TRANSITION_PROMPT = 'All perspectives explored. Call synthesize to see where they diverge.';
+const PREMORTEM_MINIMUM_TOKENS = 20;
+const CLAIM_DECOMPOSITION_PROMPT = 'Now submit your final synthesis along with a list of atomic claims. For each claim, identify which hat produced it and whether it could be checked against evidence (falsifiable). This session explored 6 perspectives but verified 0 factual claims.';
+
+const HAT_LABELS: Record<Hat, string> = {
+  white: 'White',
+  red: 'Red',
+  black: 'Black',
+  yellow: 'Yellow',
+  green: 'Green',
+  blue: 'Blue',
+};
 
 function makeError(code: ErrorResponse['code'], message: string): ErrorResponse {
   return { error: true, code, message };
 }
 
-function buildHatProgress(session: Session): Record<string, HatStatus> {
-  const progress: Record<string, HatStatus> = {};
+function buildHatProgress(session: Session): Record<Hat, HatStatus> {
+  const progress = {} as Record<Hat, HatStatus>;
   for (const hat of ALL_HATS) {
     if (session.thoughts.has(hat)) {
       progress[hat] = 'completed';
@@ -30,8 +41,70 @@ function buildHatProgress(session: Session): Record<string, HatStatus> {
   return progress;
 }
 
-function buildSuccessResponse(session: Session, overrides: Partial<SuccessResponse> = {}): SuccessResponse {
+function formatHatName(hat: Hat): string {
+  return `${HAT_LABELS[hat]} Hat — ${getHatDefinition(hat).name}`;
+}
+
+function buildVisualState(session: Session, response: Omit<SuccessResponse, 'visual' | 'display'>): VisualState {
+  const totalSteps = session.hatOrder.length;
+  const step = response.currentHat ? session.currentHatIndex + 1 : totalSteps;
+  const progressLine = session.hatOrder
+    .map((hat) => {
+      const status = response.hatProgress[hat];
+      const marker = status === 'completed' ? '✓' : status === 'in_progress' ? '◉' : '○';
+      return `${HAT_LABELS[hat]} ${marker}`;
+    })
+    .join(' ');
+
+  const currentHatName = response.currentHat ? formatHatName(response.currentHat) : null;
+  let statusLine: string;
+  if (response.status === 'complete') {
+    statusLine = 'Complete: Final synthesis captured';
+  } else if (response.status === 'synthesizing') {
+    statusLine = 'Synthesizing: integrate the strongest tensions';
+  } else if (response.status === 'ready_to_synthesize') {
+    statusLine = `Ready to synthesize: all ${totalSteps} hats complete`;
+  } else if (response.pushback && currentHatName) {
+    statusLine = `Pushback on Hat ${step}/${totalSteps}: ${currentHatName}`;
+  } else if (currentHatName) {
+    statusLine = `Hat ${step}/${totalSteps}: ${currentHatName}`;
+  } else {
+    statusLine = `Status: ${response.status}`;
+  }
+
+  const challengeLine = response.challenge ? `Challenge: ${response.challenge}` : 'Challenge: None';
+  const tensionsLine = response.tensions && response.tensions.length > 0
+    ? `Tensions: ${response.tensions.map(t => `${HAT_LABELS[t.hatA]} ↔ ${HAT_LABELS[t.hatB]}`).join(', ')}`
+    : undefined;
+  const summaryLine = response.summary ? 'Final synthesis captured in session summary.' : undefined;
+
   return {
+    title: 'Out-of-the-Box Thinking',
+    step,
+    totalSteps,
+    currentHat: response.currentHat,
+    currentHatName,
+    statusLine,
+    progressLine,
+    challengeLine,
+    tensionsLine,
+    summaryLine,
+  };
+}
+
+function buildDisplay(visual: VisualState): string {
+  return [
+    visual.title,
+    visual.statusLine,
+    visual.progressLine,
+    visual.challengeLine,
+    visual.tensionsLine,
+    visual.summaryLine,
+  ].filter(Boolean).join('\n');
+}
+
+function buildSuccessResponse(session: Session, overrides: Partial<SuccessResponse> = {}): SuccessResponse {
+  const response: Omit<SuccessResponse, 'visual' | 'display'> = {
     sessionId: session.id,
     currentHat: session.status === 'in_progress' ? session.hatOrder[session.currentHatIndex] : null,
     hatProgress: buildHatProgress(session),
@@ -39,6 +112,12 @@ function buildSuccessResponse(session: Session, overrides: Partial<SuccessRespon
     pushback: false,
     status: session.status,
     ...overrides,
+  };
+  const visual = buildVisualState(session, response);
+  return {
+    ...response,
+    visual,
+    display: buildDisplay(visual),
   };
 }
 
@@ -51,6 +130,13 @@ function validateNonEmpty(value: string | undefined, fieldName: string): string 
     return makeError('INVALID_ACTION', `${fieldName} is required and must be non-empty.`);
   }
   return value.trim();
+}
+
+function getSession(sm: SessionManager, sessionId: string): Session | ErrorResponse {
+  const result = sm.getWithStatus(sessionId);
+  if (result.session) return result.session;
+  if (result.expired) return makeError('SESSION_EXPIRED', 'Session expired. Start a new session.');
+  return makeError('SESSION_NOT_FOUND', 'Session not found.');
 }
 
 function handleStart(input: ToolInput, sm: SessionManager): ToolResponse {
@@ -76,8 +162,8 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const thought = validateNonEmpty(input.thought, 'thought');
   if (typeof thought !== 'string') return thought;
 
-  const session = sm.get(sessionId);
-  if (!session) return makeError('SESSION_NOT_FOUND', 'Session not found or expired.');
+  const session = getSession(sm, sessionId);
+  if ('error' in session) return session;
   if (session.status !== 'in_progress') {
     return makeError('INVALID_ACTION', `Cannot think when status is ${session.status}.`);
   }
@@ -86,9 +172,10 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const hatDef = getHatDefinition(currentHat);
   const domainTerms = getDomainTerms(session.problemStatement);
   const wordSet = tokenize(thought, domainTerms);
+  const tokenCount = filteredTokens(thought, domainTerms).length;
 
-  // Length check — use unique-token set size
-  if (wordSet.size < hatDef.minimumTokens) {
+  // Length check uses filtered token count, while similarity uses unique-token sets.
+  if (tokenCount < hatDef.minimumTokens) {
     session.activeChallenge = hatDef.lengthPushbackMessage;
     return buildSuccessResponse(session, { pushback: true });
   }
@@ -153,8 +240,8 @@ function handleRevisit(input: ToolInput, sm: SessionManager): ToolResponse {
   }
   const hat: Hat = hatStr;
 
-  const session = sm.get(sessionId);
-  if (!session) return makeError('SESSION_NOT_FOUND', 'Session not found or expired.');
+  const session = getSession(sm, sessionId);
+  if ('error' in session) return session;
 
   if (session.status === 'synthesizing' || session.status === 'complete') {
     return makeError('INVALID_ACTION', `Cannot revisit when status is ${session.status}.`);
@@ -193,8 +280,8 @@ function handleSynthesize(input: ToolInput, sm: SessionManager): ToolResponse {
   const sessionId = validateNonEmpty(input.sessionId, 'sessionId');
   if (typeof sessionId !== 'string') return sessionId;
 
-  const session = sm.get(sessionId);
-  if (!session) return makeError('SESSION_NOT_FOUND', 'Session not found or expired.');
+  const session = getSession(sm, sessionId);
+  if ('error' in session) return session;
 
   if (session.status !== 'ready_to_synthesize') {
     return makeError('INVALID_ACTION', `Cannot synthesize when status is ${session.status}.`);
@@ -210,20 +297,62 @@ function handleSynthesize(input: ToolInput, sm: SessionManager): ToolResponse {
   return buildSuccessResponse(session, { tensions, challenge });
 }
 
+function handlePremortem(input: ToolInput, sm: SessionManager): ToolResponse {
+  const sessionId = validateNonEmpty(input.sessionId, 'sessionId');
+  if (typeof sessionId !== 'string') return sessionId;
+  const failureAnalysis = validateNonEmpty(input.failureAnalysis, 'failureAnalysis');
+  if (typeof failureAnalysis !== 'string') return failureAnalysis;
+
+  const session = getSession(sm, sessionId);
+  if ('error' in session) return session;
+
+  if (session.status !== 'synthesizing') {
+    return makeError('INVALID_ACTION', `Cannot run premortem when status is ${session.status}.`);
+  }
+
+  const domainTerms = getDomainTerms(session.problemStatement);
+  const tokenCount = filteredTokens(failureAnalysis, domainTerms).length;
+  if (tokenCount < PREMORTEM_MINIMUM_TOKENS) {
+    return makeError('INVALID_ACTION', `Failure analysis is too short. Provide at least ${PREMORTEM_MINIMUM_TOKENS} substantive tokens.`);
+  }
+
+  session.failureAnalysis = failureAnalysis;
+  session.status = 'premortem';
+  session.activeChallenge = CLAIM_DECOMPOSITION_PROMPT;
+
+  return buildSuccessResponse(session);
+}
+
 function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
   const sessionId = validateNonEmpty(input.sessionId, 'sessionId');
   if (typeof sessionId !== 'string') return sessionId;
   const synthesis = validateNonEmpty(input.synthesis, 'synthesis');
   if (typeof synthesis !== 'string') return synthesis;
 
-  const session = sm.get(sessionId);
-  if (!session) return makeError('SESSION_NOT_FOUND', 'Session not found or expired.');
+  const session = getSession(sm, sessionId);
+  if ('error' in session) return session;
 
-  if (session.status !== 'synthesizing') {
+  if (session.status !== 'premortem') {
     return makeError('INVALID_ACTION', `Cannot complete when status is ${session.status}.`);
   }
 
+  if (!input.claims || input.claims.length === 0) {
+    return makeError('INVALID_ACTION', 'claims array is required and must be non-empty.');
+  }
+  for (const c of input.claims) {
+    if (!c.claim || c.claim.trim().length === 0) {
+      return makeError('INVALID_ACTION', 'Each claim must have a non-empty claim field.');
+    }
+    if (!isValidHat(c.sourceHat)) {
+      return makeError('INVALID_HAT', `Invalid sourceHat in claim: ${c.sourceHat}.`);
+    }
+    if (typeof c.falsifiable !== 'boolean') {
+      return makeError('INVALID_ACTION', 'Each claim must have a boolean falsifiable field.');
+    }
+  }
+
   session.synthesis = synthesis;
+  session.claims = input.claims;
   session.status = 'complete';
   session.activeChallenge = null;
 
@@ -234,6 +363,9 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     provsRecord[hat] = session.provocationsUsed.get(hat) ?? [];
   }
 
+  const falsifiableCount = input.claims.filter(c => c.falsifiable).length;
+  const epistemicNotice = `This session explored ${session.hatOrder.length} perspectives but verified 0 factual claims. ${falsifiableCount} of ${input.claims.length} claims are marked as falsifiable but unchecked.`;
+
   const summary: SessionSummary = {
     problemStatement: session.problemStatement,
     problemCategory: session.problemCategory,
@@ -242,6 +374,9 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     provocationsUsed: provsRecord,
     tensions: session.tensions,
     synthesis,
+    failureAnalysis: session.failureAnalysis!,
+    verificationManifest: input.claims,
+    epistemicNotice,
   };
 
   return buildSuccessResponse(session, { summary, challenge: null });
@@ -257,6 +392,7 @@ export function handleToolCall(input: ToolInput, sm: SessionManager): ToolRespon
     case 'think': return handleThink(input, sm);
     case 'revisit': return handleRevisit(input, sm);
     case 'synthesize': return handleSynthesize(input, sm);
+    case 'premortem': return handlePremortem(input, sm);
     case 'complete': return handleComplete(input, sm);
   }
 }
