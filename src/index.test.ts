@@ -25,13 +25,14 @@ describe('full session lifecycle', () => {
     const sessionId = r1.sessionId;
 
     // Think through all 6 hats
+    // Order matches default category: blue, white, red, green, black, yellow
     const hatThoughts = [
-      'The current system uses session cookies with a 24-hour expiry. We have 50,000 daily active users. Multi-factor authentication is not implemented. OAuth2 is available but adoption is only 15%. Password reset flow averages 3 minutes completion time.',
-      'Something feels fundamentally wrong about adding more complexity to authentication. Users already hate logging in. My gut says we should be removing steps not adding them. The whole approach feels backwards.',
-      'If we implement biometric auth and the fingerprint reader fails, users are completely locked out. Social login dependency on third parties means their outage becomes our outage. Storing biometric templates creates a massive liability if breached.',
-      'If we nail passwordless auth, we eliminate the entire category of credential stuffing attacks. Customer support tickets for password resets drop to zero. We could become a case study for modern auth done right.',
-      'What if users authenticated through their behavior patterns instead of explicit credentials? Like a building that recognizes you by your walking gait. Or what if authentication was continuous rather than a single gate?',
-      'Looking back at all perspectives, the strongest tension is between wanting simplicity and needing security. The creative idea about behavioral patterns actually addresses both. We have been framing this as security vs usability when it might be neither.',
+      'Synthesizing across all prior perspectives reveals a core structural tension. Simplicity and robustness appear contradictory but behavioral approaches dissolve that dichotomy. Reframing the entire paradigm from gatekeeping toward ambient trust reshapes our methodology.',
+      'Current baseline metrics show 50000 daily active sessions with 24 hour cookie expiry. OAuth2 adoption sits at 15 percent. Password reset completion averages 3 minutes. Database stores bcrypt hashed credentials with cost factor 12.',
+      'Frustrated anxious overwhelmed. Every login prompt feels like punishment. Gut reaction says tear it all down. Angry that we keep piling on complexity instead of respecting people.',
+      'Imagine buildings recognizing inhabitants by walking gait rhythm. Continuous ambient verification replaces explicit checkpoint gates. Keyboards learning unique typing cadence fingerprints. Devices sensing proximity through personal electromagnetic signatures.',
+      'Biometric reader hardware failures create total lockout scenarios. Third party social provider outages cascade into our downtime. Template storage liability multiplies breach severity exponentially. Vendor dependency introduces single points of catastrophic collapse.',
+      'Passwordless eliminates credential stuffing entirely. Support ticket volume for resets drops to zero. Industry recognition as a case study drives brand valuation upward. Conversion funnel friction disappears completely.',
     ];
 
     for (const thought of hatThoughts) {
