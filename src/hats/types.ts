@@ -1,0 +1,92 @@
+export type Hat = 'white' | 'red' | 'black' | 'yellow' | 'green' | 'blue';
+export type ProblemCategory = 'risk' | 'creative' | 'analytical' | 'interpersonal' | 'default';
+export type SessionStatus = 'in_progress' | 'ready_to_synthesize' | 'synthesizing' | 'complete';
+export type HatStatus = 'pending' | 'in_progress' | 'completed';
+export type ErrorCode = 'SESSION_NOT_FOUND' | 'SESSION_EXPIRED' | 'INVALID_ACTION' | 'INVALID_HAT';
+
+export const ALL_HATS: Hat[] = ['white', 'red', 'black', 'yellow', 'green', 'blue'];
+export const ALL_CATEGORIES: ProblemCategory[] = ['risk', 'creative', 'analytical', 'interpersonal', 'default'];
+
+const VALID_HATS = new Set<string>(ALL_HATS);
+const VALID_ACTIONS = new Set<string>(['start', 'think', 'revisit', 'synthesize', 'complete']);
+
+export function isValidHat(value: string): value is Hat {
+  return VALID_HATS.has(value);
+}
+
+export function isValidAction(value: string): value is ToolInput['action'] {
+  return VALID_ACTIONS.has(value);
+}
+
+export interface HatDefinition {
+  hat: Hat;
+  name: string;
+  purpose: string;
+  provocations: string[];
+  framingProvocations?: string[];
+  minimumTokens: number;
+  lengthPushbackMessage: string;
+}
+
+export interface TensionPair {
+  hatA: Hat;
+  hatB: Hat;
+  similarity: number;
+  challenge: string;
+}
+
+export interface SessionSummary {
+  problemStatement: string;
+  problemCategory: ProblemCategory;
+  hatOrder: Hat[];
+  thoughts: Record<string, string[]>;
+  provocationsUsed: Record<string, string[]>;
+  tensions: TensionPair[];
+  synthesis: string;
+}
+
+export interface SuccessResponse {
+  sessionId: string;
+  currentHat: Hat | null;
+  hatProgress: Record<string, HatStatus>;
+  challenge: string | null;
+  pushback: boolean;
+  tensions?: TensionPair[];
+  summary?: SessionSummary;
+  status: SessionStatus;
+}
+
+export interface ErrorResponse {
+  error: true;
+  code: ErrorCode;
+  message: string;
+}
+
+export type ToolResponse = SuccessResponse | ErrorResponse;
+
+export interface ToolInput {
+  action: 'start' | 'think' | 'revisit' | 'synthesize' | 'complete';
+  problemStatement?: string;
+  sessionId?: string;
+  thought?: string;
+  hat?: string;
+  newInsight?: string;
+  synthesis?: string;
+}
+
+export interface Session {
+  id: string;
+  problemStatement: string;
+  problemCategory: ProblemCategory;
+  hatOrder: Hat[];
+  currentHatIndex: number;
+  thoughts: Map<Hat, string[]>;
+  provocationsUsed: Map<Hat, string[]>;
+  activeChallenge: string | null;
+  wordSets: Map<Hat, Set<string>>;
+  similarities: Map<string, number>;
+  tensions: TensionPair[];
+  synthesis: string | null;
+  status: SessionStatus;
+  createdAt: Date;
+}
