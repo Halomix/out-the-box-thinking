@@ -1,6 +1,6 @@
 export type Hat = 'white' | 'red' | 'black' | 'yellow' | 'green' | 'blue';
 export type ProblemCategory = 'risk' | 'creative' | 'analytical' | 'interpersonal' | 'default';
-export type SessionStatus = 'in_progress' | 'ready_to_synthesize' | 'synthesizing' | 'complete';
+export type SessionStatus = 'in_progress' | 'ready_to_synthesize' | 'synthesizing' | 'premortem' | 'complete';
 export type HatStatus = 'pending' | 'in_progress' | 'completed';
 export type ErrorCode = 'SESSION_NOT_FOUND' | 'SESSION_EXPIRED' | 'INVALID_ACTION' | 'INVALID_HAT';
 
@@ -8,7 +8,7 @@ export const ALL_HATS: Hat[] = ['white', 'red', 'black', 'yellow', 'green', 'blu
 export const ALL_CATEGORIES: ProblemCategory[] = ['risk', 'creative', 'analytical', 'interpersonal', 'default'];
 
 const VALID_HATS = new Set<string>(ALL_HATS);
-const VALID_ACTIONS = new Set<string>(['start', 'think', 'revisit', 'synthesize', 'complete']);
+const VALID_ACTIONS = new Set<string>(['start', 'think', 'revisit', 'synthesize', 'premortem', 'complete']);
 
 export function isValidHat(value: string): value is Hat {
   return VALID_HATS.has(value);
@@ -35,6 +35,12 @@ export interface TensionPair {
   challenge: string;
 }
 
+export interface Claim {
+  claim: string;
+  sourceHat: Hat;
+  falsifiable: boolean;
+}
+
 export interface SessionSummary {
   problemStatement: string;
   problemCategory: ProblemCategory;
@@ -43,14 +49,32 @@ export interface SessionSummary {
   provocationsUsed: Record<Hat, string[]>;
   tensions: TensionPair[];
   synthesis: string;
+  failureAnalysis: string;
+  verificationManifest: Claim[];
+  epistemicNotice: string;
+}
+
+export interface VisualState {
+  title: string;
+  step: number;
+  totalSteps: number;
+  currentHat: Hat | null;
+  currentHatName: string | null;
+  statusLine: string;
+  progressLine: string;
+  challengeLine: string;
+  tensionsLine?: string;
+  summaryLine?: string;
 }
 
 export interface SuccessResponse {
   sessionId: string;
   currentHat: Hat | null;
-  hatProgress: Record<string, HatStatus>;
+  hatProgress: Record<Hat, HatStatus>;
   challenge: string | null;
   pushback: boolean;
+  visual: VisualState;
+  display: string;
   tensions?: TensionPair[];
   summary?: SessionSummary;
   status: SessionStatus;
@@ -65,13 +89,15 @@ export interface ErrorResponse {
 export type ToolResponse = SuccessResponse | ErrorResponse;
 
 export interface ToolInput {
-  action: 'start' | 'think' | 'revisit' | 'synthesize' | 'complete';
+  action: 'start' | 'think' | 'revisit' | 'synthesize' | 'premortem' | 'complete';
   problemStatement?: string;
   sessionId?: string;
   thought?: string;
-  hat?: string;
+  hat?: Hat;
   newInsight?: string;
   synthesis?: string;
+  failureAnalysis?: string;
+  claims?: Claim[];
 }
 
 export interface Session {
@@ -87,6 +113,8 @@ export interface Session {
   similarities: Map<string, number>;
   tensions: TensionPair[];
   synthesis: string | null;
+  failureAnalysis: string | null;
+  claims: Claim[];
   status: SessionStatus;
   createdAt: Date;
 }

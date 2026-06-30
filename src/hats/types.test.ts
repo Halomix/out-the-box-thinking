@@ -48,4 +48,8 @@ describe('types', () => {
     expect(isValidAction('stop')).toBe(false);
     expect(isValidAction('')).toBe(false);
   });
+
+  it('accepts premortem as a valid action', () => {
+    expect(isValidAction('premortem')).toBe(true);
+  });
 });
