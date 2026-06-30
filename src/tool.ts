@@ -62,6 +62,8 @@ function buildVisualState(session: Session, response: Omit<SuccessResponse, 'vis
     statusLine = 'Complete: Final synthesis captured';
   } else if (response.status === 'synthesizing') {
     statusLine = 'Synthesizing: integrate the strongest tensions';
+  } else if (response.status === 'premortem') {
+    statusLine = 'Pre-mortem complete: now decompose your claims';
   } else if (response.status === 'ready_to_synthesize') {
     statusLine = `Ready to synthesize: all ${totalSteps} hats complete`;
   } else if (response.pushback && currentHatName) {
@@ -243,7 +245,7 @@ function handleRevisit(input: ToolInput, sm: SessionManager): ToolResponse {
   const session = getSession(sm, sessionId);
   if ('error' in session) return session;
 
-  if (session.status === 'synthesizing' || session.status === 'complete') {
+  if (session.status === 'synthesizing' || session.status === 'premortem' || session.status === 'complete') {
     return makeError('INVALID_ACTION', `Cannot revisit when status is ${session.status}.`);
   }
 

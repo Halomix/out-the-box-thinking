@@ -8,6 +8,11 @@ const nonEmptyString = z.string().trim().min(1);
 const optionalString = z.string().optional();
 const hatSchema = z.enum(['white', 'red', 'black', 'yellow', 'green', 'blue']);
 const optionalHatSchema = z.union([hatSchema, z.literal('')]).optional();
+const claimSchema = z.object({
+  claim: z.string(),
+  sourceHat: hatSchema,
+  falsifiable: z.boolean(),
+});
 
 export const toolListInputSchema = {
   action: z.enum(['start', 'think', 'revisit', 'synthesize', 'premortem', 'complete']),
@@ -18,11 +23,7 @@ export const toolListInputSchema = {
   newInsight: optionalString,
   synthesis: optionalString,
   failureAnalysis: optionalString,
-  claims: z.array(z.object({
-    claim: z.string(),
-    sourceHat: hatSchema,
-    falsifiable: z.boolean(),
-  })).optional(),
+  claims: z.array(claimSchema).optional(),
 };
 
 export const toolInputSchema = z.discriminatedUnion('action', [
@@ -71,21 +72,13 @@ export const toolInputSchema = z.discriminatedUnion('action', [
     hat: optionalHatSchema,
     newInsight: optionalString,
     synthesis: optionalString,
-    claims: z.array(z.object({
-      claim: z.string(),
-      sourceHat: hatSchema,
-      falsifiable: z.boolean(),
-    })).optional(),
+    claims: z.array(claimSchema).optional(),
   }),
   z.object({
     action: z.literal('complete'),
     sessionId: nonEmptyString,
     synthesis: nonEmptyString,
-    claims: z.array(z.object({
-      claim: z.string(),
-      sourceHat: hatSchema,
-      falsifiable: z.boolean(),
-    })).min(1),
+    claims: z.array(claimSchema).min(1),
     problemStatement: optionalString,
     thought: optionalString,
     hat: optionalHatSchema,
