@@ -64,7 +64,7 @@ describe('handleToolCall', () => {
       const sessionId = startSession();
       const r = handleToolCall({
         action: 'think', sessionId,
-        thought: 'The key facts are that our database queries are slow and we have no caching layer. We know the P95 latency is 800ms. We are assuming the bottleneck is the database but have not profiled the application layer.',
+        thought: 'Database queries execute slowly P95 latency measured 800ms. Cache miss rate 95 percent. CPU utilization 20 percent. Memory consumption stable. Network bandwidth underutilized. Query count peaks 500 per second. Profiling instrumentation absent from application tier revealing unknown bottlenecks.',
       }, sm);
       expect(isSuccess(r)).toBe(true);
       if (isSuccess(r)) {
@@ -84,12 +84,27 @@ describe('handleToolCall', () => {
 
     it('completes all hats and reaches ready_to_synthesize', () => {
       const sessionId = startSession();
-      const longThought = 'This is a substantive response with enough unique words to pass both the minimum length check and the similarity check. Each hat response covers different ground with distinct vocabulary and different perspectives on the optimization challenge. ';
+      // Analytical category order: white, black, red, green, yellow, blue
+      // Each thought uses domain vocabulary specific to that hat's perspective,
+      // avoiding shared meta-language so Jaccard similarity stays below thresholds.
+      const hatThoughts = [
+        // white (min 20 tokens): factual data about the problem
+        'Database queries execute slowly P95 latency 800ms measured. Cache miss rate 95 percent. CPU utilization 20 percent. Memory consumption stable. Network bandwidth underutilized. Query count peaks 500 per second. Profiling instrumentation absent revealing unknown bottlenecks.',
+        // black (min 20 tokens): risks and failure modes
+        'Catastrophic failure risk exists if database crashes under load. Single vulnerability exposes entire system. Vendor lock-in creates budget overrun danger. Rollback strategy absent leaving teams stranded. Downstream integrations breaking threatens stability. Deployment window too narrow increasing incident probability.',
+        // red (min 5 tokens): gut feelings, no analysis
+        'Anxious frustrated burned exhausted firefighting midnight incidents morale collapsing.',
+        // green (min 20 tokens): wild creative alternatives
+        'Precomputed materialized sharding serverless paradigm shift. Eliminate relational storage entirely replacing event sourcing CQRS. Radical redesign removing constraints enabling breakthrough innovations beyond conventional wisdom. Globally distributed edge nodes unconventional topology inverting traditional request patterns.',
+        // yellow (min 20 tokens): opportunities and upsides
+        'Competitive advantage emerges faster response customer satisfaction scores improving retention rates increasing revenue uplift conversion benchmark. Market leadership strengthens industry recognition investor confidence grows valuation higher exit partnership ecosystem flourishing.',
+        // blue (min 10 tokens): process and meta reflection
+        'Retrospective sprint velocity declining ceremony facilitation consensus prioritization coordination stakeholder alignment iterate methodology governance framework.',
+      ];
       for (let i = 0; i < 6; i++) {
-        const suffix = ['facts and data analysis', 'gut feeling and instinct', 'risks and dangers', 'opportunities and upside', 'wild creative ideas', 'meta process reflection'][i];
         const r = handleToolCall({
           action: 'think', sessionId,
-          thought: longThought + suffix + ' ' + `unique-token-hat-${i}-${Date.now()}`,
+          thought: hatThoughts[i],
         }, sm);
         expect(isSuccess(r)).toBe(true);
       }
@@ -105,7 +120,7 @@ describe('handleToolCall', () => {
       const completedHat = r1.currentHat!;
       const r2 = handleToolCall({
         action: 'think', sessionId: r1.sessionId,
-        thought: 'This is a substantive analysis with enough distinct words covering performance optimization bottlenecks and measurement strategies for the data pipeline.',
+        thought: 'Database queries execute slowly P95 latency measured 800ms. Cache miss rate 95 percent. CPU utilization 20 percent. Memory consumption stable. Network bandwidth underutilized. Query count peaks 500 per second. Profiling instrumentation absent revealing unknown bottlenecks.',
       }, sm);
       if (!isSuccess(r2)) throw new Error('think failed');
       return { sessionId: r1.sessionId, completedHat };

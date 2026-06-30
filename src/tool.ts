@@ -5,8 +5,8 @@ import type {
 import { ALL_HATS, isValidHat, isValidAction } from './hats/types.js';
 import { getHatDefinition } from './hats/definitions.js';
 import { categorizeProblem, getHatOrder } from './hats/ordering.js';
-import { tokenize, jaccardSimilarity } from './engine/contrast.js';
-import { selectProvocation } from './engine/provocation.js';
+import { tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './engine/contrast.js';
+import { selectProvocation, EXHAUSTION_MESSAGE } from './engine/provocation.js';
 import { computeTensions, getSynthesisChallenge } from './engine/tension.js';
 import { SessionManager } from './session.js';
 
@@ -87,13 +87,25 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const domainTerms = getDomainTerms(session.problemStatement);
   const wordSet = tokenize(thought, domainTerms);
 
-  // Length check — use raw word count (whitespace split), not unique-token set size,
-  // because stop-word and domain-term removal would discard too many words and make
-  // genuine responses fail the minimum.
-  const wordCount = thought.trim().split(/\s+/).filter(w => w.length > 0).length;
-  if (wordCount < hatDef.minimumTokens) {
+  // Length check — use unique-token set size
+  if (wordSet.size < hatDef.minimumTokens) {
     session.activeChallenge = hatDef.lengthPushbackMessage;
     return buildSuccessResponse(session, { pushback: true });
+  }
+
+  // Similarity check against completed hats
+  for (const [completedHat, completedWords] of session.wordSets) {
+    const threshold = getSimilarityThreshold(currentHat, completedHat);
+    if (jaccardSimilarity(wordSet, completedWords) > threshold) {
+      const template = getPushbackTemplate(currentHat, completedHat);
+      const used = session.provocationsUsed.get(currentHat) ?? [];
+      const provocation = selectProvocation(currentHat, used, false);
+      if (provocation !== EXHAUSTION_MESSAGE) {
+        session.provocationsUsed.set(currentHat, [...used, provocation]);
+      }
+      session.activeChallenge = `${template}\n${provocation}`;
+      return buildSuccessResponse(session, { pushback: true });
+    }
   }
 
   // Accepted — store everything
@@ -120,8 +132,7 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
 
   // Set up next hat
   const nextHat = session.hatOrder[session.currentHatIndex];
-  const isFirst = session.currentHatIndex === 0;
-  const provocation = selectProvocation(nextHat, [], nextHat === 'blue' && isFirst);
+  const provocation = selectProvocation(nextHat, [], false);
   const used = session.provocationsUsed.get(nextHat) ?? [];
   session.provocationsUsed.set(nextHat, [...used, provocation]);
   session.activeChallenge = provocation;
