@@ -56,10 +56,27 @@ describe('full session lifecycle', () => {
       expect(rSynth.challenge).toBeTruthy();
     }
 
+    // Pre-mortem
+    const rPre = handleToolCall({
+      action: 'premortem',
+      sessionId,
+      failureAnalysis: 'The synthesis failed because we assumed database optimization would solve application layer serialization bottlenecks without measuring where time was actually spent across the entire request lifecycle in production traffic',
+    }, sm) as SuccessResponse;
+    expect(isSuccess(rPre)).toBe(true);
+    if (isSuccess(rPre)) {
+      expect(rPre.status).toBe('premortem');
+      expect(rPre.challenge).toContain('atomic claims');
+    }
+
     // Complete
     const rComplete = handleToolCall({
       action: 'complete', sessionId,
       synthesis: 'The solution is a layered adaptive authentication system that uses behavioral biometrics as a continuous passive layer, with explicit multi-factor only triggered when behavior anomalies are detected. This resolves the security-simplicity tension by making strong security invisible in the common case.',
+      claims: [
+        { claim: 'Database latency is 450ms p99', sourceHat: 'white' as const, falsifiable: true },
+        { claim: 'Event sourcing eliminates coordination bottlenecks', sourceHat: 'green' as const, falsifiable: true },
+        { claim: 'Team is frustrated with current performance', sourceHat: 'red' as const, falsifiable: false },
+      ],
     }, sm);
     expect(isSuccess(rComplete)).toBe(true);
     if (isSuccess(rComplete)) {
@@ -69,6 +86,9 @@ describe('full session lifecycle', () => {
       expect(rComplete.summary!.synthesis).toBeTruthy();
       expect(rComplete.summary!.tensions.length).toBeGreaterThan(0);
       expect(Object.keys(rComplete.summary!.thoughts).length).toBe(6);
+      expect(rComplete.summary!.failureAnalysis).toBeTruthy();
+      expect(rComplete.summary!.verificationManifest).toHaveLength(3);
+      expect(rComplete.summary!.epistemicNotice).toContain('verified 0');
     }
   });
 });
