@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { SessionManager } from './session.js';
 import type { Hat } from './hats/types.js';
 
@@ -45,11 +45,12 @@ describe('SessionManager', () => {
 
   it('cleanup removes expired sessions', () => {
     const shortTtl = new SessionManager(0);
-    shortTtl.create('test1', 'default', hatOrder);
-    shortTtl.create('test2', 'default', hatOrder);
+    const session1 = shortTtl.create('test1', 'default', hatOrder);
+    const session2 = shortTtl.create('test2', 'default', hatOrder);
     shortTtl.cleanup();
     // After cleanup, all sessions should be gone
-    expect(shortTtl.get('any')).toBeNull();
+    expect(shortTtl.get(session1.id)).toBeNull();
+    expect(shortTtl.get(session2.id)).toBeNull();
   });
 
   it('generates unique ids for each session', () => {
