@@ -18,14 +18,14 @@ const HAT_SEQUENCES: Record<ProblemCategory, Hat[]> = {
 export function categorizeProblem(problemStatement: string): ProblemCategory {
   const lower = problemStatement.toLowerCase();
   const tokens = lower.split(/[\s\W]+/).filter(t => t.length > 0);
-  const tokenSet = new Set(tokens);
 
   let bestCategory: ProblemCategory = 'default';
   let bestCount = 0;
   let tied = false;
 
   for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    const count = keywords.filter(kw => tokenSet.has(kw)).length;
+    const keywordSet = new Set(keywords);
+    const count = tokens.filter(token => keywordSet.has(token)).length;
     if (count > bestCount) {
       bestCount = count;
       bestCategory = category as ProblemCategory;

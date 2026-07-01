@@ -21,16 +21,18 @@ const STOP_WORDS = new Set([
   'yourself', 'yourselves',
 ]);
 
-export function tokenize(text: string, domainTerms: Set<string>): Set<string> {
-  const lower = text.toLowerCase();
+export function filteredTokens(text: string, domainTerms: Set<string>): string[] {
+  const lower = text.toLowerCase()
+    .replace(/\bcan['’]?t\b/g, 'can not')
+    .replace(/\bwon['’]?t\b/g, 'will not')
+    .replace(/\bshan['’]?t\b/g, 'shall not')
+    .replace(/\b([a-z]+)n['’]t\b/g, '$1 not');
   const tokens = lower.split(/[\s\W]+/).filter(t => t.length > 0);
-  const result = new Set<string>();
-  for (const token of tokens) {
-    if (!STOP_WORDS.has(token) && !domainTerms.has(token)) {
-      result.add(token);
-    }
-  }
-  return result;
+  return tokens.filter(token => !STOP_WORDS.has(token) && !domainTerms.has(token));
+}
+
+export function tokenize(text: string, domainTerms: Set<string>): Set<string> {
+  return new Set(filteredTokens(text, domainTerms));
 }
 
 export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
@@ -65,15 +67,20 @@ export function getSimilarityThreshold(hatA: Hat, hatB: Hat): number {
 }
 
 const PUSHBACK_TEMPLATES: Record<string, string> = {
-  [pairKey('white', 'red')]: 'Your emotional response reads like a facts list. Stop analyzing. What *feels* wrong?',
-  [pairKey('green', 'white')]: "That's not creative — it's a logical extension. Break something. Be unreasonable.",
-  [pairKey('green', 'black')]: "You're listing risks, not ideas. Forget what could go wrong — what could go impossibly right?",
-  [pairKey('black', 'red')]: "You're dressing up fear as analysis. Separate the emotion from the risk.",
-  [pairKey('white', 'yellow')]: "You're listing features, not opportunities. What does this *unlock* that nobody's thinking about?",
+  'red:white': 'Your emotional response reads like a facts list. Stop analyzing. What *feels* wrong?',
+  'white:red': 'Your white response is echoing Red Hat feelings. Strip out the emotion and give sourced facts, assumptions, and missing data.',
+  'green:white': "That's not creative — it's a logical extension. Break something. Be unreasonable.",
+  'white:green': 'Your white response is drifting into Green Hat invention. Stop inventing and list only facts, assumptions, and missing evidence.',
+  'green:black': "You're listing risks, not ideas. Forget what could go wrong — what could go impossibly right?",
+  'black:green': 'Your Black Hat response sounds like idea generation. Stop inventing and name the concrete failure modes.',
+  'black:red': "You're dressing up fear as analysis. Separate the emotion from the risk.",
+  'red:black': 'Your Red Hat response sounds like risk analysis. Drop the evidence and name the raw feeling.',
+  'yellow:white': "You're listing features, not opportunities. What does this *unlock* that nobody's thinking about?",
+  'white:yellow': 'Your White Hat response is selling the upside. Remove optimism and list verifiable facts only.',
 };
 
 export function getPushbackTemplate(currentHat: Hat, similarHat: Hat): string {
-  const key = pairKey(currentHat, similarHat);
+  const key = `${currentHat}:${similarHat}`;
   return PUSHBACK_TEMPLATES[key]
     ?? `Your ${currentHat} response overlaps too much with your ${similarHat} thinking. These are supposed to be different lenses — push further.`;
 }

@@ -8,10 +8,16 @@ const nonEmptyString = z.string().trim().min(1);
 const optionalString = z.string().optional();
 const hatSchema = z.enum(['white', 'red', 'black', 'yellow', 'green', 'blue']);
 const optionalHatSchema = z.union([hatSchema, z.literal('')]).optional();
+const claimStatusSchema = z.enum(['unchecked', 'needs_evidence', 'externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified']);
+const claimConfidenceSchema = z.enum(['low', 'medium', 'high']);
 const claimSchema = z.object({
   claim: z.string(),
   sourceHat: hatSchema,
   falsifiable: z.boolean(),
+  status: claimStatusSchema,
+  evidence: z.string().optional(),
+  method: z.string().optional(),
+  confidence: claimConfidenceSchema.optional(),
 });
 
 export const toolListInputSchema = {

@@ -73,9 +73,9 @@ describe('full session lifecycle', () => {
       action: 'complete', sessionId,
       synthesis: 'The solution is a layered adaptive authentication system that uses behavioral biometrics as a continuous passive layer, with explicit multi-factor only triggered when behavior anomalies are detected. This resolves the security-simplicity tension by making strong security invisible in the common case.',
       claims: [
-        { claim: 'Database latency is 450ms p99', sourceHat: 'white' as const, falsifiable: true },
-        { claim: 'Event sourcing eliminates coordination bottlenecks', sourceHat: 'green' as const, falsifiable: true },
-        { claim: 'Team is frustrated with current performance', sourceHat: 'red' as const, falsifiable: false },
+        { claim: 'Database latency is 450ms p99', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const, evidence: 'APM dashboard measurement' },
+        { claim: 'Event sourcing eliminates coordination bottlenecks', sourceHat: 'green' as const, falsifiable: true, status: 'unchecked' as const },
+        { claim: 'Team is frustrated with current performance', sourceHat: 'red' as const, falsifiable: false, status: 'unchecked' as const },
       ],
     }, sm);
     expect(isSuccess(rComplete)).toBe(true);
@@ -88,7 +88,8 @@ describe('full session lifecycle', () => {
       expect(Object.keys(rComplete.summary!.thoughts).length).toBe(6);
       expect(rComplete.summary!.failureAnalysis).toBeTruthy();
       expect(rComplete.summary!.verificationManifest).toHaveLength(3);
-      expect(rComplete.summary!.epistemicNotice).toContain('verified 0');
+      expect(rComplete.summary!.epistemicNotice).toContain('1 marked with verification statuses');
+      expect(rComplete.summary!.epistemicNotice).toContain('0 claims independently verified by this tool');
     }
   });
 });

@@ -3,12 +3,21 @@ export type ProblemCategory = 'risk' | 'creative' | 'analytical' | 'interpersona
 export type SessionStatus = 'in_progress' | 'ready_to_synthesize' | 'synthesizing' | 'premortem' | 'complete';
 export type HatStatus = 'pending' | 'in_progress' | 'completed';
 export type ErrorCode = 'SESSION_NOT_FOUND' | 'SESSION_EXPIRED' | 'INVALID_ACTION' | 'INVALID_HAT';
+export type ClaimStatus = 'unchecked' | 'needs_evidence' | 'externally_sourced' | 'experimentally_checked' | 'mathematically_verified' | 'falsified';
+export type ClaimConfidence = 'low' | 'medium' | 'high';
 
 export const ALL_HATS: Hat[] = ['white', 'red', 'black', 'yellow', 'green', 'blue'];
 export const ALL_CATEGORIES: ProblemCategory[] = ['risk', 'creative', 'analytical', 'interpersonal', 'default'];
 
+export const ALL_CLAIM_STATUSES: ClaimStatus[] = ['unchecked', 'needs_evidence', 'externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified'];
+export const EVIDENCE_REQUIRED_STATUSES = new Set<ClaimStatus>(['externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified']);
+export const METHOD_REQUIRED_STATUSES = new Set<ClaimStatus>(['experimentally_checked', 'mathematically_verified', 'falsified']);
+export const VERIFIED_STATUSES = new Set<ClaimStatus>(['externally_sourced', 'experimentally_checked', 'mathematically_verified']);
+
 const VALID_HATS = new Set<string>(ALL_HATS);
 const VALID_ACTIONS = new Set<string>(['start', 'think', 'revisit', 'synthesize', 'premortem', 'complete']);
+const VALID_CLAIM_STATUSES = new Set<string>(ALL_CLAIM_STATUSES);
+const VALID_CLAIM_CONFIDENCES = new Set<string>(['low', 'medium', 'high']);
 
 export function isValidHat(value: string): value is Hat {
   return VALID_HATS.has(value);
@@ -16,6 +25,14 @@ export function isValidHat(value: string): value is Hat {
 
 export function isValidAction(value: string): value is ToolInput['action'] {
   return VALID_ACTIONS.has(value);
+}
+
+export function isValidClaimStatus(value: string): value is ClaimStatus {
+  return VALID_CLAIM_STATUSES.has(value);
+}
+
+export function isValidClaimConfidence(value: string): value is ClaimConfidence {
+  return VALID_CLAIM_CONFIDENCES.has(value);
 }
 
 export interface HatDefinition {
@@ -39,6 +56,10 @@ export interface Claim {
   claim: string;
   sourceHat: Hat;
   falsifiable: boolean;
+  status: ClaimStatus;
+  evidence?: string;
+  method?: string;
+  confidence?: ClaimConfidence;
 }
 
 export interface SessionSummary {

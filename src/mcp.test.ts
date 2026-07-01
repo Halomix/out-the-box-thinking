@@ -131,9 +131,9 @@ describe('MCP boundary', () => {
       sessionId: start.sessionId,
       synthesis: 'Use layered adaptive authentication with invisible behavioral checks and explicit challenges only for anomalies.',
       claims: [
-        { claim: 'Database latency is 450ms p99', sourceHat: 'white', falsifiable: true },
-        { claim: 'Event sourcing eliminates coordination bottlenecks', sourceHat: 'green', falsifiable: true },
-        { claim: 'Team is frustrated with current performance', sourceHat: 'red', falsifiable: false },
+        { claim: 'Database latency is 450ms p99', sourceHat: 'white', falsifiable: true, status: 'externally_sourced', evidence: 'APM dashboard measurement' },
+        { claim: 'Event sourcing eliminates coordination bottlenecks', sourceHat: 'green', falsifiable: true, status: 'unchecked' },
+        { claim: 'Team is frustrated with current performance', sourceHat: 'red', falsifiable: false, status: 'unchecked' },
       ],
     }, sm));
     expect(complete.status).toBe('complete');
@@ -142,6 +142,7 @@ describe('MCP boundary', () => {
     expect(Object.keys(complete.summary.provocationsUsed).length).toBe(6);
     expect(complete.summary.failureAnalysis).toBeTruthy();
     expect(complete.summary.verificationManifest).toHaveLength(3);
-    expect(complete.summary.epistemicNotice).toContain('verified 0');
+    expect(complete.summary.epistemicNotice).toContain('1 marked with verification statuses');
+    expect(complete.summary.epistemicNotice).toContain('0 claims independently verified by this tool');
   });
 });

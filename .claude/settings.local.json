@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "WebSearch"
+      "WebSearch",
+      "mcp__out-the-box-thinking__outOfTheBoxThinking"
     ]
-  }
+  },
+  "enabledMcpjsonServers": [
+    "out-the-box-thinking",
+    "sequential-thinking"
+  ]
 }

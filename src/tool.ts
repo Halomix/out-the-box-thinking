@@ -1,8 +1,8 @@
 import type {
   Hat, ToolInput, ToolResponse, SuccessResponse, ErrorResponse,
-  HatStatus, SessionSummary, Session, VisualState,
+  HatStatus, SessionSummary, Session, VisualState, Claim,
 } from './hats/types.js';
-import { ALL_HATS, isValidHat, isValidAction } from './hats/types.js';
+import { ALL_HATS, isValidHat, isValidAction, isValidClaimStatus, isValidClaimConfidence, EVIDENCE_REQUIRED_STATUSES, METHOD_REQUIRED_STATUSES, VERIFIED_STATUSES } from './hats/types.js';
 import { getHatDefinition } from './hats/definitions.js';
 import { categorizeProblem, getHatOrder } from './hats/ordering.js';
 import { filteredTokens, tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './engine/contrast.js';
@@ -12,7 +12,7 @@ import { SessionManager } from './session.js';
 
 const TRANSITION_PROMPT = 'All perspectives explored. Call synthesize to see where they diverge.';
 const PREMORTEM_MINIMUM_TOKENS = 20;
-const CLAIM_DECOMPOSITION_PROMPT = 'Now submit your final synthesis along with a list of atomic claims. For each claim, identify which hat produced it and whether it could be checked against evidence (falsifiable). This session explored 6 perspectives but verified 0 factual claims.';
+const CLAIM_DECOMPOSITION_PROMPT = 'Now submit your final synthesis along with a list of atomic claims. Each claim requires: claim (text), sourceHat, falsifiable (boolean), and status (one of: unchecked, needs_evidence, externally_sourced, experimentally_checked, mathematically_verified, falsified). Include evidence (required for externally_sourced, experimentally_checked, mathematically_verified, falsified) and method (required for experimentally_checked, mathematically_verified, falsified). Optional: confidence (low, medium, high; defaults to low).';
 
 const HAT_LABELS: Record<Hat, string> = {
   white: 'White',
@@ -134,6 +134,11 @@ function validateNonEmpty(value: string | undefined, fieldName: string): string 
   return value.trim();
 }
 
+function hasEnoughSubstantiveTokens(tokens: string[], minimumTokens: number): boolean {
+  if (tokens.length < minimumTokens) return false;
+  return new Set(tokens).size >= Math.ceil(minimumTokens / 2);
+}
+
 function getSession(sm: SessionManager, sessionId: string): Session | ErrorResponse {
   const result = sm.getWithStatus(sessionId);
   if (result.session) return result.session;
@@ -174,10 +179,10 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const hatDef = getHatDefinition(currentHat);
   const domainTerms = getDomainTerms(session.problemStatement);
   const wordSet = tokenize(thought, domainTerms);
-  const tokenCount = filteredTokens(thought, domainTerms).length;
+  const tokens = filteredTokens(thought, domainTerms);
 
-  // Length check uses filtered token count, while similarity uses unique-token sets.
-  if (tokenCount < hatDef.minimumTokens) {
+  // Length uses filtered tokens plus basic diversity; similarity uses unique-token sets.
+  if (!hasEnoughSubstantiveTokens(tokens, hatDef.minimumTokens)) {
     session.activeChallenge = hatDef.lengthPushbackMessage;
     return buildSuccessResponse(session, { pushback: true });
   }
@@ -313,8 +318,8 @@ function handlePremortem(input: ToolInput, sm: SessionManager): ToolResponse {
   }
 
   const domainTerms = getDomainTerms(session.problemStatement);
-  const tokenCount = filteredTokens(failureAnalysis, domainTerms).length;
-  if (tokenCount < PREMORTEM_MINIMUM_TOKENS) {
+  const tokens = filteredTokens(failureAnalysis, domainTerms);
+  if (!hasEnoughSubstantiveTokens(tokens, PREMORTEM_MINIMUM_TOKENS)) {
     return makeError('INVALID_ACTION', `Failure analysis is too short. Provide at least ${PREMORTEM_MINIMUM_TOKENS} substantive tokens.`);
   }
 
@@ -351,10 +356,27 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     if (typeof c.falsifiable !== 'boolean') {
       return makeError('INVALID_ACTION', 'Each claim must have a boolean falsifiable field.');
     }
+    if (!c.status || !isValidClaimStatus(c.status)) {
+      return makeError('INVALID_ACTION', `Each claim must have a valid status. Got: ${c.status}.`);
+    }
+    if (EVIDENCE_REQUIRED_STATUSES.has(c.status) && (!c.evidence || c.evidence.trim().length === 0)) {
+      return makeError('INVALID_ACTION', `Claim with status '${c.status}' requires non-empty evidence.`);
+    }
+    if (METHOD_REQUIRED_STATUSES.has(c.status) && (!c.method || c.method.trim().length === 0)) {
+      return makeError('INVALID_ACTION', `Claim with status '${c.status}' requires non-empty method.`);
+    }
+    if (c.confidence !== undefined && !isValidClaimConfidence(c.confidence)) {
+      return makeError('INVALID_ACTION', `Invalid confidence value: ${c.confidence}. Must be low, medium, or high.`);
+    }
   }
 
+  const normalizedClaims: Claim[] = input.claims.map(c => ({
+    ...c,
+    confidence: c.confidence ?? 'low',
+  }));
+
   session.synthesis = synthesis;
-  session.claims = input.claims;
+  session.claims = normalizedClaims;
   session.status = 'complete';
   session.activeChallenge = null;
 
@@ -365,8 +387,11 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     provsRecord[hat] = session.provocationsUsed.get(hat) ?? [];
   }
 
-  const falsifiableCount = input.claims.filter(c => c.falsifiable).length;
-  const epistemicNotice = `This session explored ${session.hatOrder.length} perspectives but verified 0 factual claims. ${falsifiableCount} of ${input.claims.length} claims are marked as falsifiable but unchecked.`;
+  const verifiedCount = normalizedClaims.filter(c => VERIFIED_STATUSES.has(c.status)).length;
+  const falsifiedCount = normalizedClaims.filter(c => c.status === 'falsified').length;
+  const uncheckedCount = normalizedClaims.filter(c => c.status === 'unchecked' || c.status === 'needs_evidence').length;
+  const falsifiableNotVerified = normalizedClaims.filter(c => c.falsifiable && !VERIFIED_STATUSES.has(c.status)).length;
+  const epistemicNotice = `This session produced ${normalizedClaims.length} claims: ${verifiedCount} marked with verification statuses, ${falsifiedCount} marked as falsified, ${uncheckedCount} unchecked/needs evidence. ${falsifiableNotVerified} claims are falsifiable but not verified. 0 claims independently verified by this tool.`;
 
   const summary: SessionSummary = {
     problemStatement: session.problemStatement,
@@ -377,7 +402,7 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     tensions: session.tensions,
     synthesis,
     failureAnalysis: session.failureAnalysis!,
-    verificationManifest: input.claims,
+    verificationManifest: normalizedClaims,
     epistemicNotice,
   };
 

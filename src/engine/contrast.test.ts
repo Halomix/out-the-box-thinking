@@ -30,6 +30,14 @@ describe('tokenize', () => {
     const result = tokenize('the is a an', new Set());
     expect(result.size).toBe(0);
   });
+
+  it('removes contraction fragments created by punctuation splitting', () => {
+    const result = tokenize(
+      "don't can't shouldn't couldn't wouldn't isn't aren't wasn't hadn't hasn't haven't weren't doesn't didn't won't mustn't shan't",
+      new Set(),
+    );
+    expect([...result]).toEqual([]);
+  });
 });
 
 describe('jaccardSimilarity', () => {
@@ -92,9 +100,21 @@ describe('getPushbackTemplate', () => {
     expect(result).toContain('feels');
   });
 
+  it('uses a direction-aware template when White overlaps with Red', () => {
+    const result = getPushbackTemplate('white', 'red');
+    expect(result).toContain('facts');
+    expect(result).not.toContain('emotional response reads like a facts list');
+  });
+
   it('returns specific template for Green-White', () => {
     const result = getPushbackTemplate('green', 'white');
     expect(result).toContain('creative');
+  });
+
+  it('uses a direction-aware template when White overlaps with Green', () => {
+    const result = getPushbackTemplate('white', 'green');
+    expect(result).toContain('white');
+    expect(result).not.toContain("That's not creative");
   });
 
   it('returns generic template for unlisted pairs', () => {

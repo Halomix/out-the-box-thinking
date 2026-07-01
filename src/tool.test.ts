@@ -119,14 +119,14 @@ describe('handleToolCall', () => {
       expect(session?.wordSets.size).toBe(0);
     });
 
-    it('uses filtered token count rather than unique word count for minimum length', () => {
+    it('pushes back when minimum length is met only by repeating the same token', () => {
       const sessionId = startSession();
       const repeatedTokens = Array.from({ length: 20 }, () => 'latency').join(' ');
       const r = handleToolCall({ action: 'think', sessionId, thought: repeatedTokens }, sm);
 
       expect(isSuccess(r)).toBe(true);
       if (isSuccess(r)) {
-        expect(r.pushback).toBe(false);
+        expect(r.pushback).toBe(true);
       }
     });
 
@@ -270,7 +270,7 @@ describe('handleToolCall', () => {
         action: 'complete',
         sessionId,
         synthesis: 'Integrate the strongest factual constraints with the highest-upside opportunity.',
-        claims: [{ claim: 'Database latency dominates response time', sourceHat: 'white' as const, falsifiable: true }],
+        claims: [{ claim: 'Database latency dominates response time', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const }],
       }, sm);
 
       expect(isSuccess(r)).toBe(true);
@@ -342,8 +342,9 @@ describe('handleToolCall', () => {
         failureAnalysis: 'The optimization failed because we focused exclusively on database latency without profiling the application layer serialization overhead which consumed seventy percent of total response time across every staging benchmark we measured'
       }, sm) as SuccessResponse;
       expect(result.status).toBe('premortem');
-      expect(result.challenge).toContain('atomic claims');
-      expect(result.challenge).toContain('verified 0 factual claims');
+      expect(result.challenge).toContain('status');
+      expect(result.challenge).toContain('evidence');
+      expect(result.challenge).toContain('method');
     });
   });
 
@@ -391,7 +392,7 @@ describe('handleToolCall', () => {
         action: 'complete',
         sessionId: sid,
         synthesis: 'Final synthesis text',
-        claims: [{ claim: 'test claim', sourceHat: 'white' as const, falsifiable: true }],
+        claims: [{ claim: 'test claim', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const }],
       }, sm);
       expect('error' in result).toBe(true);
     });
@@ -415,7 +416,7 @@ describe('handleToolCall', () => {
         action: 'complete',
         sessionId: sid,
         synthesis: 'Final synthesis text',
-        claims: [{ claim: 'test', sourceHat: 'purple' as any, falsifiable: true }],
+        claims: [{ claim: 'test', sourceHat: 'purple' as any, falsifiable: true, status: 'unchecked' as const }],
       }, sm);
       expect('error' in result).toBe(true);
     });
@@ -424,9 +425,9 @@ describe('handleToolCall', () => {
       const sm = new SessionManager();
       const sid = driveToPremortem(sm);
       const claims = [
-        { claim: 'Database latency is the primary bottleneck', sourceHat: 'white' as const, falsifiable: true },
-        { claim: 'Event sourcing will improve throughput', sourceHat: 'green' as const, falsifiable: true },
-        { claim: 'Team morale is suffering from performance issues', sourceHat: 'red' as const, falsifiable: false },
+        { claim: 'Database latency is the primary bottleneck', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const },
+        { claim: 'Event sourcing will improve throughput', sourceHat: 'green' as const, falsifiable: true, status: 'unchecked' as const },
+        { claim: 'Team morale is suffering from performance issues', sourceHat: 'red' as const, falsifiable: false, status: 'unchecked' as const },
       ];
       const result = handleToolCall({
         action: 'complete',
@@ -438,8 +439,267 @@ describe('handleToolCall', () => {
       expect(result.summary).toBeDefined();
       expect(result.summary!.failureAnalysis).toContain('serialization overhead');
       expect(result.summary!.verificationManifest).toHaveLength(3);
-      expect(result.summary!.epistemicNotice).toContain('verified 0 factual claims');
-      expect(result.summary!.epistemicNotice).toContain('2 of 3');
+      expect(result.summary!.epistemicNotice).toContain('3 claims');
+      expect(result.summary!.epistemicNotice).toContain('0 marked with verification statuses');
+      expect(result.summary!.epistemicNotice).toContain('3 unchecked');
+    });
+  });
+
+  describe('extended claim verification', () => {
+    function driveToPremortem(sm: SessionManager): string {
+      const start = handleToolCall({ action: 'start', problemStatement: 'How do we optimize performance?' }, sm) as SuccessResponse;
+      const sid = start.sessionId;
+      const thoughts = [
+        'Database queries execute slowly P95 latency 800ms measured. Cache miss rate 95 percent. CPU utilization 20 percent. Memory consumption stable. Network bandwidth underutilized. Query count peaks 500 per second. Profiling instrumentation absent revealing unknown bottlenecks.',
+        'Catastrophic failure risk exists if database crashes under load. Single vulnerability exposes entire system. Vendor lock-in creates budget overrun danger. Rollback strategy absent leaving teams stranded. Downstream integrations breaking threatens stability. Deployment window too narrow increasing incident probability.',
+        'Anxious frustrated burned exhausted firefighting midnight incidents morale collapsing.',
+        'Precomputed materialized sharding serverless paradigm shift. Eliminate relational storage entirely replacing event sourcing CQRS. Radical redesign removing constraints enabling breakthrough innovations beyond conventional wisdom. Globally distributed edge nodes unconventional topology inverting traditional request patterns.',
+        'Competitive advantage emerges faster response customer satisfaction scores improving retention rates increasing revenue uplift conversion benchmark. Market leadership strengthens industry recognition investor confidence grows valuation higher exit partnership ecosystem flourishing.',
+        'Retrospective sprint velocity declining ceremony facilitation consensus prioritization coordination stakeholder alignment iterate methodology governance framework.',
+      ];
+      for (const thought of thoughts) {
+        handleToolCall({ action: 'think', sessionId: sid, thought }, sm);
+      }
+      handleToolCall({ action: 'synthesize', sessionId: sid }, sm);
+      handleToolCall({
+        action: 'premortem',
+        sessionId: sid,
+        failureAnalysis: 'The optimization failed because we focused exclusively on database latency without profiling the application layer serialization overhead which consumed seventy percent of total response time across every staging benchmark we measured'
+      }, sm);
+      return sid;
+    }
+
+    it('rejects claim without status field', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true } as any],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('status');
+    });
+
+    it('rejects claim with invalid status', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'bogus' as any }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('status');
+    });
+
+    it('rejects externally_sourced claim without evidence', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('evidence');
+    });
+
+    it('rejects experimentally_checked claim without method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'experimentally_checked' as const, evidence: 'test results' }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('method');
+    });
+
+    it('rejects mathematically_verified claim without method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'mathematically_verified' as const, evidence: 'proof' }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('method');
+    });
+
+    it('rejects falsified claim without evidence', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'falsified' as const }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('evidence');
+    });
+
+    it('rejects falsified claim without method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'falsified' as const, evidence: 'counter-example found' }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('method');
+    });
+
+    it('rejects evidence-requiring status with empty evidence string', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const, evidence: '  ' }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('evidence');
+    });
+
+    it('rejects method-requiring status with empty method string', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'experimentally_checked' as const, evidence: 'test results', method: '  ' }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('method');
+    });
+
+    it('accepts unchecked claim without evidence or method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('accepts needs_evidence claim without evidence or method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'needs_evidence' as const }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('accepts externally_sourced claim with evidence', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Latency is 450ms p99', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const, evidence: 'Datadog APM dashboard, 2026-06-30' }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('accepts experimentally_checked claim with evidence and method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Cache hit rate improves to 95%', sourceHat: 'white' as const, falsifiable: true, status: 'experimentally_checked' as const, evidence: 'A/B test results show 94.7% hit rate', method: 'Controlled A/B test over 7 days' }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('accepts mathematically_verified claim with evidence and method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Amortized complexity is O(log n)', sourceHat: 'white' as const, falsifiable: true, status: 'mathematically_verified' as const, evidence: 'Formal proof via recurrence relation', method: 'Master theorem application' }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('accepts falsified claim with evidence and method', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Single-threaded is faster', sourceHat: 'black' as const, falsifiable: true, status: 'falsified' as const, evidence: 'Benchmark shows 3x slower', method: 'Load test with 1000 concurrent users' }],
+      }, sm2);
+      expect(isSuccess(result)).toBe(true);
+    });
+
+    it('defaults confidence to low when not provided', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const }],
+      }, sm2) as SuccessResponse;
+      expect(result.summary!.verificationManifest[0].confidence).toBe('low');
+    });
+
+    it('preserves explicit confidence value', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const, evidence: 'Published paper', confidence: 'high' as const }],
+      }, sm2) as SuccessResponse;
+      expect(result.summary!.verificationManifest[0].confidence).toBe('high');
+    });
+
+    it('rejects invalid confidence value via direct handleToolCall', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Final synthesis',
+        claims: [{ claim: 'Some claim', sourceHat: 'white' as const, falsifiable: true, status: 'unchecked' as const, confidence: 'bogus' as any }],
+      }, sm2);
+      expect(isError(result)).toBe(true);
+      if (isError(result)) expect(result.message).toContain('confidence');
+    });
+
+    it('produces correct summary counts for mixed claim statuses', () => {
+      const sm2 = new SessionManager();
+      const sid = driveToPremortem(sm2);
+      const claims = [
+        { claim: 'Latency is 450ms', sourceHat: 'white' as const, falsifiable: true, status: 'externally_sourced' as const, evidence: 'APM dashboard' },
+        { claim: 'Cache improves throughput', sourceHat: 'green' as const, falsifiable: true, status: 'experimentally_checked' as const, evidence: 'A/B test', method: 'Controlled experiment' },
+        { claim: 'Single-thread is faster', sourceHat: 'black' as const, falsifiable: true, status: 'falsified' as const, evidence: 'Benchmark disproves', method: 'Load test' },
+        { claim: 'Team morale is low', sourceHat: 'red' as const, falsifiable: false, status: 'unchecked' as const },
+        { claim: 'Budget allows migration', sourceHat: 'yellow' as const, falsifiable: true, status: 'needs_evidence' as const },
+      ];
+      const result = handleToolCall({
+        action: 'complete', sessionId: sid,
+        synthesis: 'Migrate with phased rollout',
+        claims,
+      }, sm2) as SuccessResponse;
+
+      const notice = result.summary!.epistemicNotice;
+      expect(notice).toContain('5 claims');
+      expect(notice).toContain('2 marked with verification statuses');
+      expect(notice).toContain('1 marked as falsified');
+      expect(notice).toContain('2 unchecked');
+      expect(notice).toContain('0 claims independently verified by this tool');
+      expect(notice).toContain('falsifiable but not verified');
     });
   });
 

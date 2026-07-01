@@ -30,6 +30,10 @@ describe('categorizeProblem', () => {
     expect(categorizeProblem('analyze and optimize the performance data')).toBe('analytical');
   });
 
+  it('counts repeated keyword matches, not only unique keyword presence', () => {
+    expect(categorizeProblem('risk risk risk design')).toBe('risk');
+  });
+
   it('ties fall through to default', () => {
     expect(categorizeProblem('risk and design')).toBe('default');
   });
