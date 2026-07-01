@@ -184,10 +184,56 @@ describe('handleToolCall', () => {
       const { sessionId, completedHat } = completeOneHat();
       const r = handleToolCall({
         action: 'revisit', sessionId, hat: completedHat,
-        newInsight: 'Actually I realized there is more to consider about caching.',
+        newInsight: 'Actually further reflection surfaced additional concern regarding caching layer misconfiguration doubling query volume across replica shards nobody had instrumented before this review uncovered the gap systematically.',
       }, sm);
       expect(isSuccess(r)).toBe(true);
       if (isSuccess(r)) expect(r.pushback).toBe(false);
+    });
+
+    it('rejects a too-short revisit insight without persisting it', () => {
+      const { sessionId, completedHat } = completeOneHat();
+      const r = handleToolCall({
+        action: 'revisit', sessionId, hat: completedHat,
+        newInsight: 'ok fine',
+      }, sm);
+      expect(isSuccess(r)).toBe(true);
+      if (isSuccess(r)) {
+        expect(r.pushback).toBe(true);
+        expect(r.display).toContain('Challenge:');
+      }
+
+      const session = sm.get(sessionId);
+      expect(session?.thoughts.get(completedHat as any)?.length).toBe(1);
+    });
+
+    it('rejects a revisit insight that is too similar to another completed hat', () => {
+      const { sessionId } = completeAllHats();
+      const r = handleToolCall({
+        action: 'revisit', sessionId, hat: 'white',
+        newInsight: 'Precomputed materialized sharding serverless paradigm shift. Eliminate relational storage entirely replacing event sourcing CQRS. Radical redesign removing constraints enabling breakthrough innovations beyond conventional wisdom. Globally distributed edge nodes unconventional topology inverting traditional request patterns.',
+      }, sm);
+      expect(isSuccess(r)).toBe(true);
+      if (isSuccess(r)) {
+        expect(r.pushback).toBe(true);
+      }
+
+      const session = sm.get(sessionId);
+      expect(session?.thoughts.get('white')?.length).toBe(1);
+    });
+
+    it('surfaces a rejected revisit in the visual state even when status is ready_to_synthesize', () => {
+      const { sessionId } = completeAllHats();
+      const r = handleToolCall({
+        action: 'revisit', sessionId, hat: 'white',
+        newInsight: 'ok fine',
+      }, sm);
+      expect(isSuccess(r)).toBe(true);
+      if (isSuccess(r)) {
+        expect(r.pushback).toBe(true);
+        expect(r.status).toBe('ready_to_synthesize');
+        expect(r.visual.statusLine).toContain('Pushback');
+        expect(r.display).toContain('Pushback');
+      }
     });
 
     it('rejects revisit of a hat that is not completed', () => {
@@ -207,7 +253,7 @@ describe('handleToolCall', () => {
         action: 'revisit',
         sessionId,
         hat: 'white',
-        newInsight: 'A late factual note changes the confidence level around caching.',
+        newInsight: 'A late factual note significantly changes our confidence level because caching layer misconfiguration silently doubles query volume during traffic spikes across regional replica shards nobody had instrumented before this review uncovered the gap.',
       }, sm);
 
       expect(isSuccess(r)).toBe(true);

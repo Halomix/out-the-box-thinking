@@ -69,4 +69,18 @@ describe('hat definitions', () => {
     const white = getHatDefinition('white');
     expect(red.lengthPushbackMessage).not.toBe(white.lengthPushbackMessage);
   });
+
+  it('getHatDefinitions returns a defensive copy, not the internal singleton', () => {
+    const definitions = getHatDefinitions();
+    definitions.delete('white');
+    expect(getHatDefinitions().has('white')).toBe(true);
+    expect(() => getHatDefinition('white')).not.toThrow();
+  });
+
+  it('getHatDefinitions copy is deep enough that mutating a provocations array does not leak', () => {
+    const originalLength = getHatDefinition('white').provocations.length;
+    const definitions = getHatDefinitions();
+    definitions.get('white')!.provocations.push('mutated');
+    expect(getHatDefinition('white').provocations.length).toBe(originalLength);
+  });
 });

@@ -1,6 +1,6 @@
 import type {
   Hat, ToolInput, ToolResponse, SuccessResponse, ErrorResponse,
-  HatStatus, SessionSummary, Session, VisualState, Claim,
+  HatStatus, SessionSummary, Session, VisualState, Claim, HatDefinition,
 } from './hats/types.js';
 import { ALL_HATS, isValidHat, isValidAction, isValidClaimStatus, isValidClaimConfidence, EVIDENCE_REQUIRED_STATUSES, METHOD_REQUIRED_STATUSES, VERIFIED_STATUSES } from './hats/types.js';
 import { getHatDefinition } from './hats/definitions.js';
@@ -64,6 +64,8 @@ function buildVisualState(session: Session, response: Omit<SuccessResponse, 'vis
     statusLine = 'Synthesizing: integrate the strongest tensions';
   } else if (response.status === 'premortem') {
     statusLine = 'Pre-mortem complete: now decompose your claims';
+  } else if (response.pushback && response.status === 'ready_to_synthesize') {
+    statusLine = `Pushback on revisit: insight rejected — all ${totalSteps} hats remain complete`;
   } else if (response.status === 'ready_to_synthesize') {
     statusLine = `Ready to synthesize: all ${totalSteps} hats complete`;
   } else if (response.pushback && currentHatName) {
@@ -139,6 +141,39 @@ function hasEnoughSubstantiveTokens(tokens: string[], minimumTokens: number): bo
   return new Set(tokens).size >= Math.ceil(minimumTokens / 2);
 }
 
+type LengthGateResult =
+  | { ok: true; wordSet: Set<string> }
+  | { ok: false; message: string };
+
+function checkLengthGate(text: string, domainTerms: Set<string>, hatDef: HatDefinition): LengthGateResult {
+  const tokens = filteredTokens(text, domainTerms);
+  if (!hasEnoughSubstantiveTokens(tokens, hatDef.minimumTokens)) {
+    return { ok: false, message: hatDef.lengthPushbackMessage };
+  }
+  return { ok: true, wordSet: tokenize(text, domainTerms) };
+}
+
+function findSimilarityViolation(
+  hat: Hat, wordSet: Set<string>, wordSets: Map<Hat, Set<string>>, excludeHat: Hat,
+): { otherHat: Hat } | null {
+  for (const [otherHat, otherWords] of wordSets) {
+    if (otherHat === excludeHat) continue;
+    const threshold = getSimilarityThreshold(hat, otherHat);
+    if (jaccardSimilarity(wordSet, otherWords) > threshold) {
+      return { otherHat };
+    }
+  }
+  return null;
+}
+
+function updatePairwiseSimilarities(hat: Hat, wordSet: Set<string>, session: Session): void {
+  for (const [otherHat, otherWords] of session.wordSets) {
+    if (otherHat === hat) continue;
+    const key = [hat, otherHat].sort().join(':');
+    session.similarities.set(key, jaccardSimilarity(wordSet, otherWords));
+  }
+}
+
 function getSession(sm: SessionManager, sessionId: string): Session | ErrorResponse {
   const result = sm.getWithStatus(sessionId);
   if (result.session) return result.session;
@@ -155,8 +190,7 @@ function handleStart(input: ToolInput, sm: SessionManager): ToolResponse {
   const session = sm.create(ps, category, hatOrder);
 
   const firstHat = hatOrder[0];
-  const isFirstPosition = true;
-  const provocation = selectProvocation(firstHat, [], firstHat === 'blue' && isFirstPosition);
+  const provocation = selectProvocation(firstHat, [], firstHat === 'blue');
   session.provocationsUsed.set(firstHat, [provocation]);
   session.activeChallenge = provocation;
 
@@ -178,28 +212,25 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const currentHat = session.hatOrder[session.currentHatIndex];
   const hatDef = getHatDefinition(currentHat);
   const domainTerms = getDomainTerms(session.problemStatement);
-  const wordSet = tokenize(thought, domainTerms);
-  const tokens = filteredTokens(thought, domainTerms);
 
-  // Length uses filtered tokens plus basic diversity; similarity uses unique-token sets.
-  if (!hasEnoughSubstantiveTokens(tokens, hatDef.minimumTokens)) {
-    session.activeChallenge = hatDef.lengthPushbackMessage;
+  const lengthGate = checkLengthGate(thought, domainTerms, hatDef);
+  if (!lengthGate.ok) {
+    session.activeChallenge = lengthGate.message;
     return buildSuccessResponse(session, { pushback: true });
   }
+  const { wordSet } = lengthGate;
 
   // Similarity check against completed hats
-  for (const [completedHat, completedWords] of session.wordSets) {
-    const threshold = getSimilarityThreshold(currentHat, completedHat);
-    if (jaccardSimilarity(wordSet, completedWords) > threshold) {
-      const template = getPushbackTemplate(currentHat, completedHat);
-      const used = session.provocationsUsed.get(currentHat) ?? [];
-      const provocation = selectProvocation(currentHat, used, false);
-      if (provocation !== EXHAUSTION_MESSAGE) {
-        session.provocationsUsed.set(currentHat, [...used, provocation]);
-      }
-      session.activeChallenge = `${template}\n${provocation}`;
-      return buildSuccessResponse(session, { pushback: true });
+  const violation = findSimilarityViolation(currentHat, wordSet, session.wordSets, currentHat);
+  if (violation) {
+    const template = getPushbackTemplate(currentHat, violation.otherHat);
+    const used = session.provocationsUsed.get(currentHat) ?? [];
+    const provocation = selectProvocation(currentHat, used, false);
+    if (provocation !== EXHAUSTION_MESSAGE) {
+      session.provocationsUsed.set(currentHat, [...used, provocation]);
     }
+    session.activeChallenge = `${template}\n${provocation}`;
+    return buildSuccessResponse(session, { pushback: true });
   }
 
   // Accepted — store everything
@@ -207,14 +238,7 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   thoughts.push(thought);
   session.thoughts.set(currentHat, thoughts);
   session.wordSets.set(currentHat, wordSet);
-
-  // Store pairwise similarities
-  for (const [completedHat, completedWords] of session.wordSets) {
-    if (completedHat === currentHat) continue;
-    const key = [currentHat, completedHat].sort().join(':');
-    const sim = jaccardSimilarity(wordSet, completedWords);
-    session.similarities.set(key, sim);
-  }
+  updatePairwiseSimilarities(currentHat, wordSet, session);
 
   // Advance
   session.currentHatIndex++;
@@ -258,26 +282,34 @@ function handleRevisit(input: ToolInput, sm: SessionManager): ToolResponse {
     return makeError('INVALID_HAT', `Hat ${hat} has not been completed yet.`);
   }
 
+  const hatDef = getHatDefinition(hat);
+  const domainTerms = getDomainTerms(session.problemStatement);
+
+  const lengthGate = checkLengthGate(newInsight, domainTerms, hatDef);
+  if (!lengthGate.ok) {
+    session.activeChallenge = lengthGate.message;
+    return buildSuccessResponse(session, { pushback: true });
+  }
+
+  const violation = findSimilarityViolation(hat, lengthGate.wordSet, session.wordSets, hat);
+  if (violation) {
+    session.activeChallenge = getPushbackTemplate(hat, violation.otherHat);
+    return buildSuccessResponse(session, { pushback: true });
+  }
+
   // Append insight
   const thoughts = session.thoughts.get(hat)!;
   thoughts.push(newInsight);
 
-  // Recompute word set as union of all thoughts for this hat
-  const domainTerms = getDomainTerms(session.problemStatement);
-  const combinedWords = new Set<string>();
-  for (const t of thoughts) {
+  // Recompute word set as union of all thoughts for this hat (previously tokenized ones plus the new insight)
+  const combinedWords = new Set<string>(lengthGate.wordSet);
+  for (const t of thoughts.slice(0, -1)) {
     for (const w of tokenize(t, domainTerms)) {
       combinedWords.add(w);
     }
   }
   session.wordSets.set(hat, combinedWords);
-
-  // Recompute similarities involving this hat
-  for (const [otherHat, otherWords] of session.wordSets) {
-    if (otherHat === hat) continue;
-    const key = [hat, otherHat].sort().join(':');
-    session.similarities.set(key, jaccardSimilarity(combinedWords, otherWords));
-  }
+  updatePairwiseSimilarities(hat, combinedWords, session);
 
   // Replay activeChallenge — do NOT generate a new one
   return buildSuccessResponse(session);

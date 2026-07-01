@@ -126,5 +126,13 @@ export function getHatDefinition(hat: Hat): HatDefinition {
 }
 
 export function getHatDefinitions(): Map<Hat, HatDefinition> {
-  return definitions;
+  const copy = new Map<Hat, HatDefinition>();
+  for (const [hat, def] of definitions) {
+    copy.set(hat, {
+      ...def,
+      provocations: [...def.provocations],
+      framingProvocations: def.framingProvocations ? [...def.framingProvocations] : undefined,
+    });
+  }
+  return copy;
 }
