@@ -5,14 +5,53 @@ import type {
 import { ALL_HATS, isValidHat, isValidAction, isValidClaimStatus, isValidClaimConfidence, EVIDENCE_REQUIRED_STATUSES, METHOD_REQUIRED_STATUSES, VERIFIED_STATUSES } from './hats/types.js';
 import { getHatDefinition } from './hats/definitions.js';
 import { categorizeProblem, getHatOrder } from './hats/ordering.js';
-import { filteredTokens, tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './engine/contrast.js';
+import { filteredTokens, tokenize, jaccardSimilarity, getSimilarityThreshold, getOverlapAdvisory } from './engine/contrast.js';
 import { selectProvocation, EXHAUSTION_MESSAGE } from './engine/provocation.js';
+import { buildStimulusProvocation } from './engine/stimulus.js';
+import { selectPersona, buildPersonaProvocation } from './engine/personas.js';
 import { computeTensions, getSynthesisChallenge } from './engine/tension.js';
 import { SessionManager } from './session.js';
 
-const TRANSITION_PROMPT = 'All perspectives explored. Call synthesize to see where they diverge.';
+const MAX_DIRECT_CLAIMS = 50;
+
+const TRANSITION_PROMPT = 'All perspectives explored. Call synthesize to see the tensions to resolve and draft your answer.';
 const PREMORTEM_MINIMUM_TOKENS = 20;
-const CLAIM_DECOMPOSITION_PROMPT = 'Now submit your final synthesis along with a list of atomic claims. Each claim requires: claim (text), sourceHat, falsifiable (boolean), and status (one of: unchecked, needs_evidence, externally_sourced, experimentally_checked, mathematically_verified, falsified). Include evidence (required for externally_sourced, experimentally_checked, mathematically_verified, falsified) and method (required for experimentally_checked, mathematically_verified, falsified). Optional: confidence (low, medium, high; defaults to low).';
+const REVISION_PROMPT = 'Now revise your draft so it survives the failure modes you just named — change what needs changing, don\'t just append caveats. Then call complete with the revised synthesis and a list of atomic claims. Each claim requires: claim (text), sourceHat, falsifiable (boolean), and status (one of: unchecked, needs_evidence, externally_sourced, experimentally_checked, mathematically_verified, falsified). Include evidence (required for externally_sourced, experimentally_checked, mathematically_verified, falsified) and method (required for experimentally_checked, mathematically_verified, falsified). Optional: confidence (low, medium, high; defaults to low).';
+
+const GREEN_HAT_MIN_IDEAS = 3;
+const GREEN_FLUENCY_INSTRUCTION = `Give at least ${GREEN_HAT_MIN_IDEAS} distinct ideas as a numbered list (1., 2., 3., ...), each from a different angle. Make at least one break a rule or assumption everyone treats as fixed. After the list, say which idea is most promising and what would make it workable in practice.`;
+const GREEN_FLUENCY_PUSHBACK = `Green Hat needs raw material to work with: give at least ${GREEN_HAT_MIN_IDEAS} distinct ideas as a numbered list (1., 2., 3., ...), each from a different angle. Then say which is most promising and what would make it workable.`;
+
+function setupHatProvocation(session: Session, hat: Hat, isFirstPosition: boolean = false): void {
+  const provocation = selectProvocation(hat, session.provocationsUsed.get(hat) ?? [], isFirstPosition);
+  const used = session.provocationsUsed.get(hat) ?? [];
+  if (provocation !== EXHAUSTION_MESSAGE) {
+    session.provocationsUsed.set(hat, [...used, provocation]);
+  }
+
+  // Select a concrete persona for this hat (diversity instrument, not expertise claim)
+  const usedPersonas = session.personasUsed.get(hat) ?? [];
+  const persona = selectPersona(hat, usedPersonas);
+  if (persona) {
+    session.personasUsed.set(hat, [...usedPersonas, persona]);
+  }
+
+  // Build the base provocation (with persona prefix if available)
+  const baseProvocation = persona
+    ? buildPersonaProvocation(hat, persona, provocation)
+    : provocation;
+
+  // Green Hat: require multiple distinct ideas in one response, and offer a
+  // random stimulus as optional inspiration (never a forced connection).
+  if (hat === 'green') {
+    const useOneHop = session.stimuliUsed.length % 2 === 1;
+    const { stimulus, provocation: stimulusProvocation } = buildStimulusProvocation(session.stimuliUsed, useOneHop);
+    session.stimuliUsed.push(stimulus);
+    session.activeChallenge = `${baseProvocation}\n\n${GREEN_FLUENCY_INSTRUCTION}\n\n${stimulusProvocation}`;
+  } else {
+    session.activeChallenge = baseProvocation;
+  }
+}
 
 const HAT_LABELS: Record<Hat, string> = {
   white: 'White',
@@ -61,9 +100,9 @@ function buildVisualState(session: Session, response: Omit<SuccessResponse, 'vis
   if (response.status === 'complete') {
     statusLine = 'Complete: Final synthesis captured';
   } else if (response.status === 'synthesizing') {
-    statusLine = 'Synthesizing: integrate the strongest tensions';
+    statusLine = 'Synthesizing: converge on an answer, then stress-test it';
   } else if (response.status === 'premortem') {
-    statusLine = 'Pre-mortem complete: now decompose your claims';
+    statusLine = 'Pre-mortem complete: revise your synthesis and decompose your claims';
   } else if (response.pushback && response.status === 'ready_to_synthesize') {
     statusLine = `Pushback on revisit: insight rejected — all ${totalSteps} hats remain complete`;
   } else if (response.status === 'ready_to_synthesize') {
@@ -129,8 +168,15 @@ function getDomainTerms(problemStatement: string): Set<string> {
   return tokenize(problemStatement, new Set());
 }
 
-function validateNonEmpty(value: string | undefined, fieldName: string): string | ErrorResponse {
-  if (!value || value.trim().length === 0) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function validateNonEmpty(value: unknown, fieldName: string): string | ErrorResponse {
+  if (typeof value !== 'string') {
+    return makeError('INVALID_ACTION', `${fieldName} is required and must be a string.`);
+  }
+  if (value.trim().length === 0) {
     return makeError('INVALID_ACTION', `${fieldName} is required and must be non-empty.`);
   }
   return value.trim();
@@ -151,6 +197,22 @@ function checkLengthGate(text: string, domainTerms: Set<string>, hatDef: HatDefi
     return { ok: false, message: hatDef.lengthPushbackMessage };
   }
   return { ok: true, wordSet: tokenize(text, domainTerms) };
+}
+
+/**
+ * Count enumerated ideas in a response: lines starting with "1." / "2)" style
+ * numbering or "-" / "*" / "•" bullets. Numbered and bulleted counts are taken
+ * separately and the max used, so a numbered idea list with sub-bullets is not
+ * double-counted.
+ */
+function countEnumeratedIdeas(text: string): number {
+  let numbered = 0;
+  let bulleted = 0;
+  for (const line of text.split('\n')) {
+    if (/^\s*\d+\s*[.):\]]\s*\S/.test(line)) numbered++;
+    else if (/^\s*[-*•]\s*\S/.test(line)) bulleted++;
+  }
+  return Math.max(numbered, bulleted);
 }
 
 function findSimilarityViolation(
@@ -190,9 +252,7 @@ function handleStart(input: ToolInput, sm: SessionManager): ToolResponse {
   const session = sm.create(ps, category, hatOrder);
 
   const firstHat = hatOrder[0];
-  const provocation = selectProvocation(firstHat, [], firstHat === 'blue');
-  session.provocationsUsed.set(firstHat, [provocation]);
-  session.activeChallenge = provocation;
+  setupHatProvocation(session, firstHat, firstHat === 'blue');
 
   return buildSuccessResponse(session);
 }
@@ -213,6 +273,7 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   const hatDef = getHatDefinition(currentHat);
   const domainTerms = getDomainTerms(session.problemStatement);
 
+  // Blocking gate 1: enough substance to be a real response.
   const lengthGate = checkLengthGate(thought, domainTerms, hatDef);
   if (!lengthGate.ok) {
     session.activeChallenge = lengthGate.message;
@@ -220,40 +281,39 @@ function handleThink(input: ToolInput, sm: SessionManager): ToolResponse {
   }
   const { wordSet } = lengthGate;
 
-  // Similarity check against completed hats
-  const violation = findSimilarityViolation(currentHat, wordSet, session.wordSets, currentHat);
-  if (violation) {
-    const template = getPushbackTemplate(currentHat, violation.otherHat);
-    const used = session.provocationsUsed.get(currentHat) ?? [];
-    const provocation = selectProvocation(currentHat, used, false);
-    if (provocation !== EXHAUSTION_MESSAGE) {
-      session.provocationsUsed.set(currentHat, [...used, provocation]);
-    }
-    session.activeChallenge = `${template}\n${provocation}`;
+  // Blocking gate 2 (Green only): fluency needs raw material — at least
+  // GREEN_HAT_MIN_IDEAS enumerated ideas in the response. Structure is
+  // checked mechanically; the content itself is never rejected.
+  if (currentHat === 'green' && countEnumeratedIdeas(thought) < GREEN_HAT_MIN_IDEAS) {
+    session.activeChallenge = GREEN_FLUENCY_PUSHBACK;
     return buildSuccessResponse(session, { pushback: true });
   }
 
-  // Accepted — store everything
+  // Overlap with other hats is advisory: the thought is accepted either way,
+  // and the note rides along with the next challenge.
+  const violation = findSimilarityViolation(currentHat, wordSet, session.wordSets, currentHat);
+  const advisory = violation ? getOverlapAdvisory(currentHat, violation.otherHat) : null;
+
+  // Accept and store.
   const thoughts = session.thoughts.get(currentHat) ?? [];
   thoughts.push(thought);
   session.thoughts.set(currentHat, thoughts);
   session.wordSets.set(currentHat, wordSet);
   updatePairwiseSimilarities(currentHat, wordSet, session);
 
-  // Advance
+  // Advance.
   session.currentHatIndex++;
   if (session.currentHatIndex >= session.hatOrder.length) {
     session.status = 'ready_to_synthesize';
-    session.activeChallenge = TRANSITION_PROMPT;
+    session.activeChallenge = advisory ? `${advisory}\n\n${TRANSITION_PROMPT}` : TRANSITION_PROMPT;
     return buildSuccessResponse(session);
   }
 
-  // Set up next hat
   const nextHat = session.hatOrder[session.currentHatIndex];
-  const provocation = selectProvocation(nextHat, [], false);
-  const used = session.provocationsUsed.get(nextHat) ?? [];
-  session.provocationsUsed.set(nextHat, [...used, provocation]);
-  session.activeChallenge = provocation;
+  setupHatProvocation(session, nextHat, false);
+  if (advisory) {
+    session.activeChallenge = `${advisory}\n\n${session.activeChallenge}`;
+  }
 
   return buildSuccessResponse(session);
 }
@@ -287,15 +347,12 @@ function handleRevisit(input: ToolInput, sm: SessionManager): ToolResponse {
 
   const lengthGate = checkLengthGate(newInsight, domainTerms, hatDef);
   if (!lengthGate.ok) {
-    session.activeChallenge = lengthGate.message;
-    return buildSuccessResponse(session, { pushback: true });
+    return buildSuccessResponse(session, { pushback: true, challenge: lengthGate.message });
   }
 
+  // Overlap with other hats is advisory on revisit too: the insight is kept.
   const violation = findSimilarityViolation(hat, lengthGate.wordSet, session.wordSets, hat);
-  if (violation) {
-    session.activeChallenge = getPushbackTemplate(hat, violation.otherHat);
-    return buildSuccessResponse(session, { pushback: true });
-  }
+  const advisory = violation ? getOverlapAdvisory(hat, violation.otherHat) : null;
 
   // Append insight
   const thoughts = session.thoughts.get(hat)!;
@@ -311,7 +368,12 @@ function handleRevisit(input: ToolInput, sm: SessionManager): ToolResponse {
   session.wordSets.set(hat, combinedWords);
   updatePairwiseSimilarities(hat, combinedWords, session);
 
-  // Replay activeChallenge — do NOT generate a new one
+  // Replay activeChallenge (with the advisory riding along in this response
+  // only — the stored challenge is untouched).
+  if (advisory) {
+    const challenge = session.activeChallenge ? `${advisory}\n\n${session.activeChallenge}` : advisory;
+    return buildSuccessResponse(session, { challenge });
+  }
   return buildSuccessResponse(session);
 }
 
@@ -330,7 +392,7 @@ function handleSynthesize(input: ToolInput, sm: SessionManager): ToolResponse {
   session.tensions = tensions;
   session.status = 'synthesizing';
 
-  const challenge = getSynthesisChallenge(tensions);
+  const challenge = getSynthesisChallenge(tensions, session.problemStatement);
   session.activeChallenge = challenge;
 
   return buildSuccessResponse(session, { tensions, challenge });
@@ -357,7 +419,7 @@ function handlePremortem(input: ToolInput, sm: SessionManager): ToolResponse {
 
   session.failureAnalysis = failureAnalysis;
   session.status = 'premortem';
-  session.activeChallenge = CLAIM_DECOMPOSITION_PROMPT;
+  session.activeChallenge = REVISION_PROMPT;
 
   return buildSuccessResponse(session);
 }
@@ -375,37 +437,50 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     return makeError('INVALID_ACTION', `Cannot complete when status is ${session.status}.`);
   }
 
-  if (!input.claims || input.claims.length === 0) {
+  if (!Array.isArray(input.claims) || input.claims.length === 0) {
     return makeError('INVALID_ACTION', 'claims array is required and must be non-empty.');
   }
-  for (const c of input.claims) {
-    if (!c.claim || c.claim.trim().length === 0) {
+  if (input.claims.length > MAX_DIRECT_CLAIMS) {
+    return makeError('INVALID_ACTION', `claims array must contain at most ${MAX_DIRECT_CLAIMS} claims.`);
+  }
+
+  const normalizedClaims: Claim[] = [];
+  for (const c of input.claims as unknown[]) {
+    if (!isRecord(c)) {
+      return makeError('INVALID_ACTION', 'Each claim must be an object.');
+    }
+    if (typeof c.claim !== 'string' || c.claim.trim().length === 0) {
       return makeError('INVALID_ACTION', 'Each claim must have a non-empty claim field.');
     }
-    if (!isValidHat(c.sourceHat)) {
+    if (typeof c.sourceHat !== 'string' || !isValidHat(c.sourceHat)) {
       return makeError('INVALID_HAT', `Invalid sourceHat in claim: ${c.sourceHat}.`);
     }
     if (typeof c.falsifiable !== 'boolean') {
       return makeError('INVALID_ACTION', 'Each claim must have a boolean falsifiable field.');
     }
-    if (!c.status || !isValidClaimStatus(c.status)) {
+    if (typeof c.status !== 'string' || !isValidClaimStatus(c.status)) {
       return makeError('INVALID_ACTION', `Each claim must have a valid status. Got: ${c.status}.`);
     }
-    if (EVIDENCE_REQUIRED_STATUSES.has(c.status) && (!c.evidence || c.evidence.trim().length === 0)) {
+    if (EVIDENCE_REQUIRED_STATUSES.has(c.status) && (typeof c.evidence !== 'string' || c.evidence.trim().length === 0)) {
       return makeError('INVALID_ACTION', `Claim with status '${c.status}' requires non-empty evidence.`);
     }
-    if (METHOD_REQUIRED_STATUSES.has(c.status) && (!c.method || c.method.trim().length === 0)) {
+    if (METHOD_REQUIRED_STATUSES.has(c.status) && (typeof c.method !== 'string' || c.method.trim().length === 0)) {
       return makeError('INVALID_ACTION', `Claim with status '${c.status}' requires non-empty method.`);
     }
-    if (c.confidence !== undefined && !isValidClaimConfidence(c.confidence)) {
+    if (c.confidence !== undefined && (typeof c.confidence !== 'string' || !isValidClaimConfidence(c.confidence))) {
       return makeError('INVALID_ACTION', `Invalid confidence value: ${c.confidence}. Must be low, medium, or high.`);
     }
-  }
 
-  const normalizedClaims: Claim[] = input.claims.map(c => ({
-    ...c,
-    confidence: c.confidence ?? 'low',
-  }));
+    normalizedClaims.push({
+      claim: c.claim.trim(),
+      sourceHat: c.sourceHat,
+      falsifiable: c.falsifiable,
+      status: c.status,
+      evidence: typeof c.evidence === 'string' ? c.evidence.trim() : undefined,
+      method: typeof c.method === 'string' ? c.method.trim() : undefined,
+      confidence: c.confidence ?? 'low',
+    });
+  }
 
   session.synthesis = synthesis;
   session.claims = normalizedClaims;
@@ -431,6 +506,7 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
     hatOrder: session.hatOrder,
     thoughts: thoughtsRecord,
     provocationsUsed: provsRecord,
+    stimuliUsed: session.stimuliUsed,
     tensions: session.tensions,
     synthesis,
     failureAnalysis: session.failureAnalysis!,
@@ -441,17 +517,19 @@ function handleComplete(input: ToolInput, sm: SessionManager): ToolResponse {
   return buildSuccessResponse(session, { summary, challenge: null });
 }
 
-export function handleToolCall(input: ToolInput, sm: SessionManager): ToolResponse {
-  if (!input.action || !isValidAction(input.action)) {
-    return makeError('INVALID_ACTION', `Invalid or missing action: ${input.action}.`);
+export async function handleToolCall(input: unknown, sm: SessionManager): Promise<ToolResponse> {
+  if (!isRecord(input) || typeof input.action !== 'string' || !isValidAction(input.action)) {
+    const action = isRecord(input) ? input.action : undefined;
+    return makeError('INVALID_ACTION', `Invalid or missing action: ${action}.`);
   }
 
-  switch (input.action) {
-    case 'start': return handleStart(input, sm);
-    case 'think': return handleThink(input, sm);
-    case 'revisit': return handleRevisit(input, sm);
-    case 'synthesize': return handleSynthesize(input, sm);
-    case 'premortem': return handlePremortem(input, sm);
-    case 'complete': return handleComplete(input, sm);
+  const toolInput = input as unknown as ToolInput;
+  switch (toolInput.action) {
+    case 'start': return handleStart(toolInput, sm);
+    case 'think': return handleThink(toolInput, sm);
+    case 'revisit': return handleRevisit(toolInput, sm);
+    case 'synthesize': return handleSynthesize(toolInput, sm);
+    case 'premortem': return handlePremortem(toolInput, sm);
+    case 'complete': return handleComplete(toolInput, sm);
   }
 }

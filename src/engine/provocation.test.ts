@@ -48,4 +48,12 @@ describe('selectProvocation', () => {
     const result = selectProvocation('red', [], true);
     expect(def.provocations).toContain(result);
   });
+
+  it('is deterministic given the same used-provocations state', () => {
+    const def = getHatDefinition('white');
+    const first = selectProvocation('white', [], false);
+    const second = selectProvocation('white', [], false);
+    expect(first).toBe(second);
+    expect(first).toBe(def.provocations[0]);
+  });
 });

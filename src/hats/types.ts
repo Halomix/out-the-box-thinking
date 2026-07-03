@@ -6,18 +6,20 @@ export type ErrorCode = 'SESSION_NOT_FOUND' | 'SESSION_EXPIRED' | 'INVALID_ACTIO
 export type ClaimStatus = 'unchecked' | 'needs_evidence' | 'externally_sourced' | 'experimentally_checked' | 'mathematically_verified' | 'falsified';
 export type ClaimConfidence = 'low' | 'medium' | 'high';
 
-export const ALL_HATS: Hat[] = ['white', 'red', 'black', 'yellow', 'green', 'blue'];
+export const ALL_HATS = ['white', 'red', 'black', 'yellow', 'green', 'blue'] as const satisfies readonly Hat[];
 export const ALL_CATEGORIES: ProblemCategory[] = ['risk', 'creative', 'analytical', 'interpersonal', 'default'];
+export const ALL_ACTIONS = ['start', 'think', 'revisit', 'synthesize', 'premortem', 'complete'] as const satisfies readonly ToolInput['action'][];
 
-export const ALL_CLAIM_STATUSES: ClaimStatus[] = ['unchecked', 'needs_evidence', 'externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified'];
+export const ALL_CLAIM_STATUSES = ['unchecked', 'needs_evidence', 'externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified'] as const satisfies readonly ClaimStatus[];
+export const ALL_CLAIM_CONFIDENCES = ['low', 'medium', 'high'] as const satisfies readonly ClaimConfidence[];
 export const EVIDENCE_REQUIRED_STATUSES = new Set<ClaimStatus>(['externally_sourced', 'experimentally_checked', 'mathematically_verified', 'falsified']);
 export const METHOD_REQUIRED_STATUSES = new Set<ClaimStatus>(['experimentally_checked', 'mathematically_verified', 'falsified']);
 export const VERIFIED_STATUSES = new Set<ClaimStatus>(['externally_sourced', 'experimentally_checked', 'mathematically_verified']);
 
 const VALID_HATS = new Set<string>(ALL_HATS);
-const VALID_ACTIONS = new Set<string>(['start', 'think', 'revisit', 'synthesize', 'premortem', 'complete']);
+const VALID_ACTIONS = new Set<string>(ALL_ACTIONS);
 const VALID_CLAIM_STATUSES = new Set<string>(ALL_CLAIM_STATUSES);
-const VALID_CLAIM_CONFIDENCES = new Set<string>(['low', 'medium', 'high']);
+const VALID_CLAIM_CONFIDENCES = new Set<string>(ALL_CLAIM_CONFIDENCES);
 
 export function isValidHat(value: string): value is Hat {
   return VALID_HATS.has(value);
@@ -68,6 +70,7 @@ export interface SessionSummary {
   hatOrder: Hat[];
   thoughts: Record<Hat, string[]>;
   provocationsUsed: Record<Hat, string[]>;
+  stimuliUsed: string[];
   tensions: TensionPair[];
   synthesis: string;
   failureAnalysis: string;
@@ -129,6 +132,8 @@ export interface Session {
   currentHatIndex: number;
   thoughts: Map<Hat, string[]>;
   provocationsUsed: Map<Hat, string[]>;
+  stimuliUsed: string[];
+  personasUsed: Map<Hat, string[]>;
   activeChallenge: string | null;
   wordSets: Map<Hat, Set<string>>;
   similarities: Map<string, number>;
@@ -138,4 +143,5 @@ export interface Session {
   claims: Claim[];
   status: SessionStatus;
   createdAt: Date;
+  lastAccessedAt: Date;
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SessionManager } from './session.js';
 import type { Hat } from './hats/types.js';
 
@@ -57,5 +57,69 @@ describe('SessionManager', () => {
     const s1 = manager.create('test1', 'default', hatOrder);
     const s2 = manager.create('test2', 'default', hatOrder);
     expect(s1.id).not.toBe(s2.id);
+  });
+
+  describe('max session cap', () => {
+    it('evicts the least-recently-used session once at capacity', () => {
+      const capped = new SessionManager(3600000, 2);
+      const s1 = capped.create('p1', 'default', hatOrder);
+      const s2 = capped.create('p2', 'default', hatOrder);
+      const s3 = capped.create('p3', 'default', hatOrder);
+
+      expect(capped.get(s1.id)).toBeNull();
+      expect(capped.get(s2.id)).not.toBeNull();
+      expect(capped.get(s3.id)).not.toBeNull();
+    });
+
+    it('treats a recently-accessed session as more-recently-used, protecting it from eviction', () => {
+      const capped = new SessionManager(3600000, 2);
+      const s1 = capped.create('p1', 'default', hatOrder);
+      const s2 = capped.create('p2', 'default', hatOrder);
+      capped.get(s1.id);
+      const s3 = capped.create('p3', 'default', hatOrder);
+
+      expect(capped.get(s1.id)).not.toBeNull();
+      expect(capped.get(s2.id)).toBeNull();
+      expect(capped.get(s3.id)).not.toBeNull();
+    });
+
+    it('purges expired sessions at capacity so live ones survive', () => {
+      vi.useFakeTimers();
+      try {
+        const capped = new SessionManager(1000, 2);
+        const stale = capped.create('p1', 'default', hatOrder);
+        vi.advanceTimersByTime(500);
+        const live = capped.create('p2', 'default', hatOrder);
+        vi.advanceTimersByTime(600); // stale is now idle past TTL, live is not
+
+        const fresh = capped.create('p3', 'default', hatOrder);
+
+        expect(capped.get(live.id)).not.toBeNull();
+        expect(capped.get(stale.id)).toBeNull();
+        expect(capped.get(fresh.id)).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('idle expiry', () => {
+    it('keeps a session alive while it is actively accessed, even past the TTL since creation', () => {
+      vi.useFakeTimers();
+      try {
+        const idleManager = new SessionManager(1000);
+        const session = idleManager.create('p', 'default', hatOrder);
+
+        for (let i = 0; i < 3; i++) {
+          vi.advanceTimersByTime(800);
+          expect(idleManager.get(session.id)).not.toBeNull();
+        }
+
+        vi.advanceTimersByTime(1100);
+        expect(idleManager.getWithStatus(session.id)).toEqual({ session: null, expired: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

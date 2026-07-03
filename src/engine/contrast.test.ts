@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { tokenize, jaccardSimilarity, getSimilarityThreshold, getPushbackTemplate } from './contrast.js';
+import { tokenize, jaccardSimilarity, getSimilarityThreshold, getOverlapAdvisory } from './contrast.js';
 
 describe('tokenize', () => {
   it('lowercases and splits on whitespace/punctuation', () => {
@@ -94,31 +94,27 @@ describe('getSimilarityThreshold', () => {
   });
 });
 
-describe('getPushbackTemplate', () => {
-  it('returns specific template for White-Red', () => {
-    const result = getPushbackTemplate('red', 'white');
-    expect(result).toContain('feels');
+describe('getOverlapAdvisory', () => {
+  it('is phrased as a note, not a rejection', () => {
+    const result = getOverlapAdvisory('red', 'white');
+    expect(result).toContain('Note:');
   });
 
-  it('uses a direction-aware template when White overlaps with Red', () => {
-    const result = getPushbackTemplate('white', 'red');
-    expect(result).toContain('facts');
-    expect(result).not.toContain('emotional response reads like a facts list');
+  it('is direction-aware for the White-Red pair', () => {
+    const redEchoingWhite = getOverlapAdvisory('red', 'white');
+    const whiteEchoingRed = getOverlapAdvisory('white', 'red');
+    expect(redEchoingWhite).not.toBe(whiteEchoingRed);
   });
 
-  it('returns specific template for Green-White', () => {
-    const result = getPushbackTemplate('green', 'white');
-    expect(result).toContain('creative');
+  it('has a specific advisory for Green overlapping White', () => {
+    const result = getOverlapAdvisory('green', 'white');
+    expect(result).toContain('Note:');
+    expect(result).toContain('Green');
   });
 
-  it('uses a direction-aware template when White overlaps with Green', () => {
-    const result = getPushbackTemplate('white', 'green');
-    expect(result).toContain('white');
-    expect(result).not.toContain("That's not creative");
-  });
-
-  it('returns generic template for unlisted pairs', () => {
-    const result = getPushbackTemplate('yellow', 'blue');
+  it('falls back to a generic advisory naming both hats for unlisted pairs', () => {
+    const result = getOverlapAdvisory('yellow', 'blue');
+    expect(result).toContain('Note:');
     expect(result).toContain('yellow');
     expect(result).toContain('blue');
   });

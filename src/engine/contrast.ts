@@ -66,21 +66,25 @@ export function getSimilarityThreshold(hatA: Hat, hatB: Hat): number {
   return PAIR_THRESHOLDS[key] ?? 0.40;
 }
 
-const PUSHBACK_TEMPLATES: Record<string, string> = {
-  'red:white': 'Your emotional response reads like a facts list. Stop analyzing. What *feels* wrong?',
-  'white:red': 'Your white response is echoing Red Hat feelings. Strip out the emotion and give sourced facts, assumptions, and missing data.',
-  'green:white': "That's not creative — it's a logical extension. Break something. Be unreasonable.",
-  'white:green': 'Your white response is drifting into Green Hat invention. Stop inventing and list only facts, assumptions, and missing evidence.',
-  'green:black': "You're listing risks, not ideas. Forget what could go wrong — what could go impossibly right?",
-  'black:green': 'Your Black Hat response sounds like idea generation. Stop inventing and name the concrete failure modes.',
-  'black:red': "You're dressing up fear as analysis. Separate the emotion from the risk.",
-  'red:black': 'Your Red Hat response sounds like risk analysis. Drop the evidence and name the raw feeling.',
-  'yellow:white': "You're listing features, not opportunities. What does this *unlock* that nobody's thinking about?",
-  'white:yellow': 'Your White Hat response is selling the upside. Remove optimism and list verifiable facts only.',
+// Overlap between hats is advisory, not blocking. Baseline eval data (409 records,
+// deepseek-chat) showed hard similarity rejection added no measurable within-session
+// diversity over plain prompts (0.489 vs 0.488) while usefulness dropped d=-2.06.
+// The note nudges the next response instead of discarding the current one.
+const OVERLAP_ADVISORIES: Record<string, string> = {
+  'red:white': 'Note: your Red Hat response leaned analytical, echoing your White Hat facts. Feelings and facts are different lenses — keep them apart going forward.',
+  'white:red': 'Note: your White Hat response carried Red Hat emotion. Keep facts and feelings in separate lanes going forward.',
+  'green:white': 'Note: your Green Hat ideas stayed close to your White Hat analysis. The next perspective is a chance to move further from the obvious.',
+  'white:green': 'Note: your White Hat response drifted into invention. Facts and ideas serve different jobs — keep them apart going forward.',
+  'green:black': 'Note: your Green Hat ideas read like risk analysis. Ideas propose; risks oppose — keep them apart going forward.',
+  'black:green': 'Note: your Black Hat response drifted into idea generation. Name failure modes; save invention for Green.',
+  'black:red': 'Note: your Black Hat response overlapped with your Red Hat feelings. Risks need specifics, not just unease.',
+  'red:black': 'Note: your Red Hat response read like risk analysis. The gut reaction is allowed to be unjustified.',
+  'yellow:white': 'Note: your Yellow Hat response restated White Hat facts as positives. Opportunities are things the facts make possible, not the facts themselves.',
+  'white:yellow': 'Note: your White Hat response sold the upside. Keep facts neutral; the optimism already has its own hat.',
 };
 
-export function getPushbackTemplate(currentHat: Hat, similarHat: Hat): string {
+export function getOverlapAdvisory(currentHat: Hat, similarHat: Hat): string {
   const key = `${currentHat}:${similarHat}`;
-  return PUSHBACK_TEMPLATES[key]
-    ?? `Your ${currentHat} response overlaps too much with your ${similarHat} thinking. These are supposed to be different lenses — push further.`;
+  return OVERLAP_ADVISORIES[key]
+    ?? `Note: your ${currentHat} response overlapped heavily with your ${similarHat} thinking. Each hat should carve out ground the others didn't cover.`;
 }

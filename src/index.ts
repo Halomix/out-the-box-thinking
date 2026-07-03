@@ -9,8 +9,8 @@ import { handleStartupFailure } from './startup.js';
 const sessionManager = new SessionManager();
 
 // Cleanup expired sessions every 10 minutes
-const cleanupTimer = setInterval(() => sessionManager.cleanup(), 600000) as unknown as { unref?: () => void };
-cleanupTimer.unref?.();
+const cleanupTimer = setInterval(() => sessionManager.cleanup(), 600000);
+cleanupTimer.unref();
 
 const server = new McpServer({
   name: 'out-the-box-thinking',

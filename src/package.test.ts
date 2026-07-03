@@ -7,4 +7,12 @@ describe('package metadata', () => {
 
     expect(pkg.dependencies.zod).toBeTruthy();
   });
+
+  it('guards package publishing and typechecks non-build TypeScript', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+    expect(pkg.scripts.prepack).toBe('npm run build');
+    expect(pkg.scripts['typecheck:tests']).toBeTruthy();
+    expect(pkg.scripts['typecheck:eval']).toBeTruthy();
+  });
 });

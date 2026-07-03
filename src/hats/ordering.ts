@@ -7,6 +7,44 @@ const CATEGORY_KEYWORDS: Record<Exclude<ProblemCategory, 'default'>, string[]> =
   interpersonal: ['team', 'stakeholder', 'conflict', 'negotiate', 'convince', 'adoption', 'culture', 'trust', 'politics', 'morale'],
 };
 
+// Lightweight stemming: tokens and keywords are both reduced by repeatedly stripping
+// common suffixes (longest first) while at least MIN_STEM_LENGTH characters remain,
+// then collapsing a trailing doubled consonant ("debugg" -> "debug"). Inflected forms
+// like "risks", "failing", "optimized", or "vulnerable"/"vulnerability" compare equal
+// to their keyword without a full stemming library, while unrelated words that merely
+// share a prefix ("november"/"novel", "bread"/"break") do not. Words too short to stem
+// (e.g. "new") are left intact and must match exactly.
+const MIN_STEM_LENGTH = 4;
+const SUFFIXES = [
+  'ability', 'ibility', 'ations', 'ation', 'ances', 'ences', 'ments',
+  'ance', 'ence', 'ment', 'ings', 'able', 'ible',
+  'ous', 'ing', 'ity', 'ers', 'ant', 'ent',
+  'ed', 'es', 'er', 'al', 'ly', 's', 'e',
+];
+
+function stem(word: string): string {
+  let current = word;
+  let stripped = true;
+  while (stripped) {
+    stripped = false;
+    for (const suffix of SUFFIXES) {
+      if (current.length - suffix.length >= MIN_STEM_LENGTH && current.endsWith(suffix)) {
+        current = current.slice(0, current.length - suffix.length);
+        stripped = true;
+        break;
+      }
+    }
+  }
+  if (current.length > MIN_STEM_LENGTH && current[current.length - 1] === current[current.length - 2]) {
+    current = current.slice(0, -1);
+  }
+  return current;
+}
+
+const CATEGORY_STEMS = Object.fromEntries(
+  Object.entries(CATEGORY_KEYWORDS).map(([category, keywords]) => [category, new Set(keywords.map(stem))]),
+) as Record<Exclude<ProblemCategory, 'default'>, Set<string>>;
+
 const HAT_SEQUENCES: Record<ProblemCategory, Hat[]> = {
   risk: ['black', 'white', 'red', 'yellow', 'green', 'blue'],
   creative: ['green', 'red', 'yellow', 'white', 'black', 'blue'],
@@ -18,14 +56,14 @@ const HAT_SEQUENCES: Record<ProblemCategory, Hat[]> = {
 export function categorizeProblem(problemStatement: string): ProblemCategory {
   const lower = problemStatement.toLowerCase();
   const tokens = lower.split(/[\s\W]+/).filter(t => t.length > 0);
+  const stems = tokens.map(stem);
 
   let bestCategory: ProblemCategory = 'default';
   let bestCount = 0;
   let tied = false;
 
-  for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    const keywordSet = new Set(keywords);
-    const count = tokens.filter(token => keywordSet.has(token)).length;
+  for (const [category, keywordStems] of Object.entries(CATEGORY_STEMS)) {
+    const count = stems.filter(s => keywordStems.has(s)).length;
     if (count > bestCount) {
       bestCount = count;
       bestCategory = category as ProblemCategory;

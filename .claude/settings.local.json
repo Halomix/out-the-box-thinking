@@ -2,7 +2,12 @@
   "permissions": {
     "allow": [
       "WebSearch",
-      "mcp__out-the-box-thinking__outOfTheBoxThinking"
+      "mcp__out-the-box-thinking__outOfTheBoxThinking",
+      "Bash(git status *)",
+      "Bash(npx vitest *)",
+      "Bash(npx tsc *)",
+      "Bash(npm run *)",
+      "Skill(code-review)"
     ]
   },
   "enabledMcpjsonServers": [

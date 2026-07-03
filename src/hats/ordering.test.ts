@@ -37,6 +37,19 @@ describe('categorizeProblem', () => {
   it('ties fall through to default', () => {
     expect(categorizeProblem('risk and design')).toBe('default');
   });
+
+  it('matches plural and inflected forms via lightweight stemming', () => {
+    expect(categorizeProblem('These risks keep failing during rollout')).toBe('risk');
+    expect(categorizeProblem('We optimized and are optimizing the pipeline')).toBe('analytical');
+  });
+
+  it('does not count unrelated words that merely share a prefix with a keyword', () => {
+    expect(categorizeProblem('Plan the November rollout with bread and creatures')).toBe('default');
+  });
+
+  it('matches inflected forms shorter than the keyword', () => {
+    expect(categorizeProblem('The vulnerable endpoint must stay compliant')).toBe('risk');
+  });
 });
 
 describe('getHatOrder', () => {

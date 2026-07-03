@@ -76,6 +76,25 @@ describe('MCP boundary', () => {
     expect(result.success).toBe(false);
   });
 
+  it('rejects oversized text inputs and claim arrays at the boundary', () => {
+    expect(toolInputSchema.safeParse({
+      action: 'start',
+      problemStatement: 'x'.repeat(12001),
+    }).success).toBe(false);
+
+    expect(toolInputSchema.safeParse({
+      action: 'complete',
+      sessionId: 'session-1',
+      synthesis: 'valid synthesis',
+      claims: Array.from({ length: 51 }, (_, i) => ({
+        claim: `claim ${i}`,
+        sourceHat: 'blue',
+        falsifiable: true,
+        status: 'unchecked',
+      })),
+    }).success).toBe(false);
+  });
+
   it('allows empty strings when the field is optional for the action', () => {
     const result = toolInputSchema.safeParse({
       action: 'start',
@@ -93,13 +112,15 @@ describe('MCP boundary', () => {
       problemStatement: 'How should we redesign authentication for better security and user experience?',
     }, sm));
 
+    // Security stems to the risk category, whose order is black, white, red, yellow, green, blue.
     const hatThoughts = [
-      'Synthesizing across all prior perspectives reveals structural tension. Simplicity robustness contradiction dissolves through behavioral approaches. Reframing paradigm from gatekeeping toward ambient trust reshapes methodology coordination governance facilitation.',
+      'Biometric reader hardware failures create total lockout scenarios. Third party provider outages cascade into downtime. Template storage liability multiplies breach severity exponentially. Vendor dependency introduces catastrophic collapse points.',
       'Baseline metrics show 50000 daily active sessions with 24 hour cookie expiry. OAuth2 adoption sits 15 percent. Password reset completion averages 3 minutes. Database stores bcrypt hashed credentials cost factor 12.',
       'Frustrated anxious overwhelmed punished angry exhausted suspicious uneasy burned tired.',
-      'Buildings recognizing inhabitants by walking gait rhythm. Continuous ambient verification replaces explicit checkpoint gates. Keyboards learning unique typing cadence fingerprints. Devices sensing proximity through personal electromagnetic signatures unconventional topology.',
-      'Biometric reader hardware failures create total lockout scenarios. Third party provider outages cascade into downtime. Template storage liability multiplies breach severity exponentially. Vendor dependency introduces catastrophic collapse points.',
       'Passwordless eliminates credential stuffing entirely. Support ticket volume for resets drops zero. Industry recognition case study drives brand valuation upward. Conversion funnel friction disappears customer satisfaction retention rises.',
+      // Green Hat: one response containing 3+ enumerated distinct ideas
+      '1. Buildings recognizing inhabitants by walking gait rhythm, continuous ambient verification replacing explicit checkpoint gates.\n2. Cryptographic proof of work tied to device entropy, where each interaction generates a challenge only the legitimate owner solves through accumulated behavioral patterns.\n3. Social graph attestation where trusted contacts vouch for identity through decentralized consensus, recovery through human relationships.\nMost promising: ambient verification because it removes friction without new hardware.',
+      'Synthesizing across all prior perspectives reveals structural tension. Simplicity robustness contradiction dissolves through behavioral approaches. Reframing paradigm from gatekeeping toward ambient trust reshapes methodology coordination governance facilitation.',
     ];
 
     let last = start;

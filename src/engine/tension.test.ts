@@ -2,67 +2,72 @@ import { describe, it, expect } from 'vitest';
 import { computeTensions, getSynthesisChallenge } from './tension.js';
 
 describe('computeTensions', () => {
-  it('returns top 3 most divergent pairs', () => {
-    const similarities = new Map<string, number>([
-      ['white:red', 0.10],
-      ['white:black', 0.45],
-      ['white:yellow', 0.30],
-      ['white:green', 0.05],
-      ['white:blue', 0.25],
-      ['red:black', 0.40],
-      ['red:yellow', 0.35],
-      ['red:green', 0.15],
-      ['red:blue', 0.20],
-      ['black:yellow', 0.50],
-      ['black:green', 0.08],
-      ['black:blue', 0.38],
-      ['yellow:green', 0.22],
-      ['yellow:blue', 0.42],
-      ['green:blue', 0.12],
-    ]);
-
-    const tensions = computeTensions(similarities);
-    expect(tensions.length).toBe(3);
-    // Most divergent = lowest similarity
-    expect(tensions[0].similarity).toBeLessThanOrEqual(tensions[1].similarity);
-    expect(tensions[1].similarity).toBeLessThanOrEqual(tensions[2].similarity);
-    expect(tensions[0].similarity).toBe(0.05); // white:green
+  it('returns the two canonical oppositions: black↔yellow and green↔white', () => {
+    const tensions = computeTensions(new Map());
+    expect(tensions.length).toBe(2);
+    const pairs = tensions.map(t => [t.hatA, t.hatB].sort().join(':'));
+    expect(pairs).toContain('black:yellow');
+    expect(pairs).toContain('green:white');
   });
 
-  it('returns fewer than 3 if fewer pairs exist', () => {
+  it('fills in measured similarity when available, 0 otherwise', () => {
     const similarities = new Map<string, number>([
-      ['white:red', 0.20],
+      ['black:yellow', 0.22],
     ]);
     const tensions = computeTensions(similarities);
-    expect(tensions.length).toBe(1);
+    const blackYellow = tensions.find(t => [t.hatA, t.hatB].sort().join(':') === 'black:yellow')!;
+    const greenWhite = tensions.find(t => [t.hatA, t.hatB].sort().join(':') === 'green:white')!;
+    expect(blackYellow.similarity).toBe(0.22);
+    expect(greenWhite.similarity).toBe(0);
   });
 
-  it('each tension has a non-empty challenge string', () => {
-    const similarities = new Map<string, number>([
-      ['white:red', 0.10],
-      ['white:black', 0.45],
-      ['red:black', 0.30],
-    ]);
-    const tensions = computeTensions(similarities);
+  it('each tension has a concrete integration challenge', () => {
+    const tensions = computeTensions(new Map());
     for (const t of tensions) {
       expect(t.challenge.length).toBeGreaterThan(0);
-      expect(t.challenge).toContain(t.hatA);
-      expect(t.challenge).toContain(t.hatB);
     }
+    const blackYellow = tensions.find(t => t.hatA === 'black')!;
+    expect(blackYellow.challenge).toContain('risk');
+    const greenWhite = tensions.find(t => t.hatA === 'green')!;
+    expect(greenWhite.challenge).toContain('fact');
   });
 });
 
 describe('getSynthesisChallenge', () => {
-  it('returns a challenge that references the tension pairs', () => {
-    const tensions = [
-      { hatA: 'white' as const, hatB: 'green' as const, similarity: 0.05, challenge: 'test' },
-      { hatA: 'red' as const, hatB: 'black' as const, similarity: 0.10, challenge: 'test' },
-    ];
-    const result = getSynthesisChallenge(tensions);
-    expect(result.length).toBeGreaterThan(0);
+  const problem = 'How do we reduce checkout abandonment?';
+
+  it('anchors the synthesis to the original problem', () => {
+    const result = getSynthesisChallenge(computeTensions(new Map()), problem);
+    expect(result).toContain(problem);
   });
 
-  it('returns empty string for no tensions', () => {
-    expect(getSynthesisChallenge([])).toBe('');
+  it('demands a concrete, actionable recommendation', () => {
+    const result = getSynthesisChallenge(computeTensions(new Map()), problem);
+    expect(result.toLowerCase()).toContain('recommendation');
+    expect(result.toLowerCase()).toContain('act on');
+  });
+
+  it('includes the tension challenges', () => {
+    const tensions = computeTensions(new Map());
+    const result = getSynthesisChallenge(tensions, problem);
+    for (const t of tensions) {
+      expect(result).toContain(t.challenge);
+    }
+  });
+
+  it('instructs the caller to run a premortem on the draft', () => {
+    const result = getSynthesisChallenge(computeTensions(new Map()), problem);
+    expect(result).toContain('premortem');
+  });
+
+  it('requires stating key assumptions', () => {
+    const result = getSynthesisChallenge(computeTensions(new Map()), problem);
+    expect(result.toLowerCase()).toContain('assumption');
+  });
+
+  it('still produces a usable convergence prompt with no tensions', () => {
+    const result = getSynthesisChallenge([], problem);
+    expect(result).toContain(problem);
+    expect(result.toLowerCase()).toContain('recommendation');
   });
 });

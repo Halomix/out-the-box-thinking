@@ -17,6 +17,5 @@ export function selectProvocation(hat: Hat, usedProvocations: string[], isFirstP
     return EXHAUSTION_MESSAGE;
   }
 
-  const index = Math.floor(Math.random() * available.length);
-  return available[index];
+  return available[0];
 }

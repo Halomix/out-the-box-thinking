@@ -7,11 +7,22 @@
   "bin": {
     "out-the-box-thinking": "dist/index.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepack": "npm run build",
+    "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json",
+    "typecheck:eval": "tsc --noEmit -p tsconfig.eval.json",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "eval:quick": "tsx eval/quick.ts",
+    "eval:judge": "tsx eval/judge-pairs.ts --a=quick-upgraded.json --armA=this-tool --armB=manual-six-hats",
+    "eval:pilot": "tsx eval/run.ts --pilot-only",
+    "eval:analyze": "tsx eval/analyze.ts full-train.json",
+    "eval:smoke": "tsx eval/smoke.ts"
   },
   "keywords": [
     "mcp",
@@ -28,7 +39,11 @@
   "devDependencies": {
     "@types/node": "^26.0.1",
     "@types/uuid": "^10.0.0",
+    "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.2.0"
   }
 }
